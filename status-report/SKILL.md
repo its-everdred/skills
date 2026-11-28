@@ -1,6 +1,6 @@
 ---
-name: status
-description: Use when the user says "/status", asks "where are we", "status report", "what's in flight", "are we on track", "how are the budgets", or wants a debrief after time away. Writes a status report since the last one at three horizons (short: now; medium: the current milestone; long: a roadmap timeline that includes low-priority work the user may want to pull forward), with questions the user answers in a form on the page, and appends it to one searchable dashboard page that keeps every report.
+name: status-report
+description: Use when the user says "/status-report", asks "where are we", "status report", "what's in flight", "are we on track", "how are the budgets", or wants a debrief after time away. Writes a status report since the last one at three horizons (short: now; medium: the current milestone; long: a roadmap timeline that includes low-priority work the user may want to pull forward), with questions the user answers in a form on the page, and appends it to one searchable dashboard page that keeps every report.
 ---
 
 # Status
