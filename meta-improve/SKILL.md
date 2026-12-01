@@ -52,6 +52,8 @@ and the fix you want, ask for a sha or PR), and record the owner and ticket in t
 project rule without an owner ticket is incomplete. A workaround applied twice means last pass missed this step, so say
 so in the log.
 
+**Account for every open ticket, not only alerts.** When the session runs a fleet, run the project's ticket ledger (a script that prints one STUCK line per open ticket idle past its state's limit; OGM: `scripts/meta/ticket-ledger.py`, also inside its health audit). Every STUCK line gets an action this pass: resume, rework with a reason, merge, a blocker named, or an explicit hold. The pass is not done while any STUCK line is unexplained. A project without a ledger gets one this pass. Alerts only show what broke loudly; a ticket that silently stopped moving shows up only here (OGM 2026-12-01: 31 idle tickets, some for days, under hourly passes that read alerts only).
+
 **Nothing carries over silently.** Read the project's own audit output in full: never filter it with grep -v, and never reduce it to a count. A finding still present from the previous pass escalates to the top. Fix it in this pass and tell the user, because a problem that survives an hour was missed, not deferred. Waiting asks, hung jobs, and one symptom across many tickets (that's your tooling, not the workers) are the usual ones.
 
 ## 2. Find the patterns
