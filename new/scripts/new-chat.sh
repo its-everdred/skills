@@ -4,7 +4,7 @@
 # also opens a terminal window when a desktop display is available.
 #
 # Usage:
-#   new-chat.sh [--account current|default|second|other] [--resume ID] [--no-rc] DIR [-- FLAGS...]
+#   new-chat.sh [--account current|default|second|other] [--resume ID] [--no-rc] [--pane PANE | --session NAME] DIR [-- FLAGS...]
 #   new-chat.sh --print-flags PID
 #
 # Permission flags (--dangerously-skip-permissions, --permission-mode) are
@@ -13,6 +13,10 @@
 # CLAUDE_LOGIN2_DIR (see the switch-login skill); "current" (the default) is
 # the account the calling session is on; "other" is the one it is not on. --print-flags prints PID's permission flags,
 # one per line, for callers that must read them before stopping that process.
+# --pane PANE replaces the process in that tmux pane (respawn-pane -k) instead
+# of starting a new session, so a client attached to it stays attached.
+# --session NAME opens the chat as a new window of that tmux session (created
+# when missing) instead of a session of its own.
 set -euo pipefail
 
 usage() { sed -n '6,8p' "$0" | sed 's/^# //' >&2; exit 2; }
@@ -54,7 +58,7 @@ login2_dir() {
   [ -d "$HOME/.claude-2" ] && printf '%s\n' "$HOME/.claude-2"
 }
 
-ACCOUNT=current RESUME= RC=1 DIR= EXPLICIT=0
+ACCOUNT=current RESUME= RC=1 DIR= EXPLICIT=0 PANE= SESSION=
 FLAGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -62,6 +66,8 @@ while [ $# -gt 0 ]; do
     --account) ACCOUNT=${2:?account}; shift 2 ;;
     --resume) RESUME=${2:?session id}; shift 2 ;;
     --no-rc) RC=0; shift ;;
+    --pane) PANE=${2:?pane}; shift 2 ;;
+    --session) SESSION=${2:?session}; shift 2 ;;
     --) shift; EXPLICIT=1; FLAGS=("$@"); break ;;
     -h|--help) usage ;;
     -*) echo "unknown option: $1" >&2; usage ;;
@@ -90,9 +96,12 @@ case "$ACCOUNT" in
 esac
 
 [ "$EXPLICIT" = 1 ] || mapfile -t FLAGS < <(perm_flags "$PPID")
-ARGS=("${FLAGS[@]}")
+# Conversation name "<machine> - <project>" (for example "PC - Aiur"); a
+# resumed session gets the same name back.
+LABEL=$("$(dirname -- "$0")/convo-name.sh" "$DIR")
+ARGS=("${FLAGS[@]}" --name "$LABEL")
 [ -n "$RESUME" ] && ARGS+=(--resume "$RESUME")
-[ "$RC" = 1 ] && ARGS+=(--remote-control)
+[ "$RC" = 1 ] && ARGS+=(--remote-control "$LABEL")
 
 # Launch through the switch-login wrapper when it is installed, so /switch-login
 # works in this session; otherwise run claude directly.
@@ -102,16 +111,36 @@ NAME="claude-$(basename -- "$DIR" | tr -d '\n' | tr -c 'A-Za-z0-9_-' '-')-$(date
 # The calling session's own variables must not leak into the new one (a tmux
 # server started from here inherits them), above all CLAUDE_CONFIG_DIR, which
 # picks the account.
+# Start tmux outside the desktop's app scopes: a server forked from a terminal
+# lives in that terminal's scope, and logging out (uwsm stop) stops it with
+# every chat inside. app.slice is left alone at logout.
+scope=()
+systemctl --user show-environment >/dev/null 2>&1 && scope=(systemd-run --user --scope --quiet --collect --slice=app.slice)
 CLEAN=(env -u CLAUDE_CONFIG_DIR -u CLAUDE_SWITCH_FILE -u CLAUDE_PID -u CLAUDECODE
   -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_BRIDGE_SESSION_ID -u CLAUDE_CODE_ENTRYPOINT)
-if [ -f "$WRAPPER" ]; then
-  tmux new-session -d -s "$NAME" -c "$DIR" "${CLEAN[@]}" CLAUDE_LOGIN2_DIR="$L2" \
-    bash -c 'source "$1"; fn=$2; shift 2; "$fn" "$@"' _ "$WRAPPER" "$FN" "${ARGS[@]}"
-elif [ "$ACCOUNT" = second ]; then
-  tmux new-session -d -s "$NAME" -c "$DIR" "${CLEAN[@]}" CLAUDE_CONFIG_DIR="$L2" claude "${ARGS[@]}"
+if [ -n "$PANE" ]; then
+  NAME=$PANE
+  LAUNCH=(tmux respawn-pane -k -t "$PANE" -c "$DIR")
+elif [ -n "$SESSION" ]; then
+  # -P prints the new pane's id, which then names the chat for the steps below.
+  WIN=$(basename -- "$DIR")
+  if tmux has-session -t "=$SESSION" 2>/dev/null; then
+    LAUNCH=(tmux new-window -d -P -F '#{pane_id}' -t "=$SESSION:" -n "$WIN" -c "$DIR")
+  else
+    LAUNCH=("${scope[@]}" tmux new-session -d -P -F '#{pane_id}' -s "$SESSION" -n "$WIN" -c "$DIR")
+  fi
 else
-  tmux new-session -d -s "$NAME" -c "$DIR" "${CLEAN[@]}" claude "${ARGS[@]}"
+  LAUNCH=("${scope[@]}" tmux new-session -d -s "$NAME" -c "$DIR")
 fi
+if [ -f "$WRAPPER" ]; then
+  OUT=$("${LAUNCH[@]}" "${CLEAN[@]}" CLAUDE_LOGIN2_DIR="$L2" \
+    bash -c 'source "$1"; fn=$2; shift 2; "$fn" "$@"' _ "$WRAPPER" "$FN" "${ARGS[@]}")
+elif [ "$ACCOUNT" = second ]; then
+  OUT=$("${LAUNCH[@]}" "${CLEAN[@]}" CLAUDE_CONFIG_DIR="$L2" claude "${ARGS[@]}")
+else
+  OUT=$("${LAUNCH[@]}" "${CLEAN[@]}" claude "${ARGS[@]}")
+fi
+[ -n "$SESSION" ] && NAME=$OUT
 
 # Wait for the session to be ready. The folder-trust prompt is answered (the
 # user named this folder); any other prompt (login, bypass warning) is left to
@@ -132,11 +161,23 @@ for _ in $(seq 1 60); do
   fi
 done
 
-if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v gnome-terminal >/dev/null; then
-  gnome-terminal --title="$NAME" -- tmux attach -t "$NAME" >/dev/null 2>&1 || true
+# A window added to a session someone is already viewing shows up in its
+# status bar; open a terminal (on that window) only when no one is attached.
+open=1
+[ -n "$PANE" ] && open=0
+if [ -n "$SESSION" ]; then
+  if [ "$(tmux display-message -p -t "$NAME" '#{session_attached}')" = 0 ]; then tmux select-window -t "$NAME"; else open=0; fi
+fi
+if [ "$open" = 1 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  if command -v gnome-terminal >/dev/null; then
+    gnome-terminal --title="$NAME" -- tmux attach -t "$NAME" >/dev/null 2>&1 || true
+  elif command -v xdg-terminal-exec >/dev/null; then # Omarchy and other non-GNOME desktops
+    setsid -f xdg-terminal-exec --title="$NAME" -e tmux attach -t "$NAME" </dev/null >/dev/null 2>&1 || true
+  fi
 fi
 
 echo "session: $NAME"
+echo "name:    $LABEL"
 echo "account: $ACCOUNT"
 echo "dir:     $DIR"
 echo "flags:   ${FLAGS[*]:-(none)}"
