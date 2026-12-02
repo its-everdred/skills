@@ -48,6 +48,8 @@ import='@~/.agents/coding-principles.md'
 if [ -d "$HOME/.claude" ] && [ -e "$principles" ]; then
   if grep -qxF "$import" "$claude_md" 2>/dev/null; then
     echo "skipped $claude_md (import already there)"
+  elif [ -L "$claude_md" ]; then   # a link (e.g. to the repo's global/CLAUDE.md): appending would edit its target
+    echo "skipped $claude_md (a link; add $import to its target)"
   else
     [ -f "$claude_md" ] && cp "$claude_md" "$claude_md.bak"
     printf '\n# Coding principles\n\n%s\n' "$import" >> "$claude_md"

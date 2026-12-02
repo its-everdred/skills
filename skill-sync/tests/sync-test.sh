@@ -113,3 +113,10 @@ rm "$HOME/.codex/AGENTS.md"; echo real > "$HOME/.codex/AGENTS.md"
 "$SRC/skill-sync/scripts/install.sh" >/dev/null
 [ ! -L "$HOME/.codex/AGENTS.md" ] && [ "$(cat "$HOME/.codex/AGENTS.md")" = real ] || fail "real AGENTS.md replaced"
 ok "install wires guidance"
+
+# 12. a CLAUDE.md linked to the repo's global/CLAUDE.md is never appended to
+mkdir -p "$REPO/global"; echo glob > "$REPO/global/CLAUDE.md"
+rm "$HOME/.claude/CLAUDE.md"; ln -s "$REPO/global/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+"$SRC/skill-sync/scripts/install.sh" >/dev/null
+[ "$(cat "$REPO/global/CLAUDE.md")" = glob ] || fail "install appended through the global CLAUDE.md link"
+ok "linked CLAUDE.md left alone"
