@@ -1,6 +1,6 @@
 ---
 name: skill-sync
-description: Use when the user asks to set up, run, or debug syncing of their skills repo (~/github/skills) into Claude Code, Codex and ~/.agents/skills, or says a skill added to the repo isn't showing up on this machine. Pulls the repo, links every skill into ~/.claude/skills, ~/.codex/skills and ~/.agents/skills, and installs the pinned `shared` skills from external-skills.json; a SessionStart hook does this automatically in every new chat.
+description: Use when the user asks to set up, run, or debug syncing of their skills repo (~/github/skills) into Claude Code, Codex and ~/.agents/skills, or says a skill added to the repo isn't showing up on this machine. Pulls the repo, links every skill into ~/.claude/skills, ~/.codex/skills and ~/.agents/skills, and installs the pinned `shared` skills from external-skills.json, links the repo's `guidance/*.md` files into `~/.agents`; a SessionStart hook does this automatically in every new chat.
 ---
 
 # Skill sync
@@ -14,6 +14,10 @@ Every skill in this repo is linked into `~/.claude/skills/<name>`, `~/.codex/ski
 - `sync.sh` links `~/.claude/CLAUDE.md` to the repo's `global/CLAUDE.md` (edit it there) when the local file is missing or identical; a different local file is reported, not replaced.
 - `sync.sh` then runs `sync-external.sh --shared-only`: pinned third-party skills from the manifest's `shared` section are copied into `~/.agents/skills` (never overwriting a differing one) and linked into `~/.claude/skills`. Conflicts and failures are printed as `shared: ...`.
 - A skill linked during a chat is available from the next chat.
+
+## Guidance
+
+`guidance/<name>.md` holds advice and pre-prompts that are not skills. `sync.sh` links each one to `~/.agents/<name>.md` (a real file there is replaced only when identical to the repo copy; a differing one is kept and reported). `install.sh` makes Codex read `coding-principles` through a `~/.codex/AGENTS.md` symlink and Claude through an `@~/.agents/coding-principles.md` import, which `global/CLAUDE.md` already carries (when `~/.claude/CLAUDE.md` is a local file instead, `install.sh` appends the import to it). To add a file, put it in `guidance/` and push; every machine links it on its next sync.
 
 ## Set up a machine (once)
 
