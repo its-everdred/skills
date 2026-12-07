@@ -104,9 +104,18 @@ stage_input_files() {
   done
 }
 
+# Session management (stop, logs, agents) must target the same login that started the helper.
+claude_helper_cli() {
+  if [ -n "${ARTIFACT_BRIDGE_CONFIG_DIR:-}" ]; then
+    CLAUDE_CONFIG_DIR="$ARTIFACT_BRIDGE_CONFIG_DIR" claude "$@"
+  else
+    claude "$@"
+  fi
+}
+
 # Stop the helper and delete the work dir, whatever happened.
 cleanup() {
-  if [ -n "$HELPER_ID" ] && ! claude stop "$HELPER_ID" >/dev/null 2>&1; then
+  if [ -n "$HELPER_ID" ] && ! claude_helper_cli stop "$HELPER_ID" >/dev/null 2>&1; then
     echo "artifact-bridge: could not stop helper $HELPER_ID" >&2
   fi
   [ -z "$WORK_DIR" ] || rm -rf "$WORK_DIR"
@@ -149,7 +158,7 @@ require_helper_started() {
 
 # Print the tail of the helper's terminal output, minus escape codes, to explain a failure.
 print_helper_log_tail() {
-  { claude logs "$HELPER_ID" 2>&1 \
+  { claude_helper_cli logs "$HELPER_ID" 2>&1 \
       | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g' \
       | tr -s ' ' \
       | tail -c 400 >&2; } || true
@@ -157,7 +166,7 @@ print_helper_log_tail() {
 
 # Helper state as reported by `claude agents` (busy, idle, ...); empty if unknown.
 helper_state() {
-  { claude agents --json 2>/dev/null \
+  { claude_helper_cli agents --json 2>/dev/null \
       | jq -r --arg name "$HELPER_NAME" '.[] | select(.name == $name) | .status // empty'; } 2>/dev/null || true
 }
 
