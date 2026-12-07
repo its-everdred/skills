@@ -4,6 +4,7 @@ Personal [Claude Code](https://docs.claude.com/en/docs/claude-code) skills.
 
 | Skill | Description | Dependencies |
 |-------|-------------|--------------|
+| [`architecture-doc`](./architecture-doc) | `/architecture-doc`: write an architecture document for a feature from a fixed template (Problem, Solution, Design, API, Build order, Open questions, Research) with diagrams, endpoint list, build-order graph and accordions, then publish it as a Claude artifact. Ships the template page as `assets/template.html`. | optional `artifact-bridge` skill |
 | [`artifact-bridge`](./artifact-bridge) | Read, create, list or update Claude artifacts from a session that has no Artifact tool (for example one routed through an API gateway). A script starts a short-lived background session on a login that has the tool, runs one Artifact action, returns the result, and cleans up. Never deletes artifacts. | `claude` CLI · `jq` · `awk` |
 | [`artifact-sync`](./artifact-sync) | `/artifact-sync`: copy a Claude artifact between two Claude logins (new artifact or overwrite), using the session's own Artifact tool for its own login and one `artifact-bridge` helper for the other. Page HTML moves through files and never enters the chat. | the `artifact-bridge` skill |
 | [`black-october`](./black-october) | `/black-october`: runs the `security-audit` skill with the October 2026 incident context (PHP2Shell, Node.js, eMudhra, npm worms) and live sources to refresh it. | [`security-audit`](https://github.com/cloudflare/security-audit-skill) · `gh` · `curl` |
