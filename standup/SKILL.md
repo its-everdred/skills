@@ -106,6 +106,14 @@ The user usually reads on a phone and pastes into the voice app.
    - the one-minute version;
    - what's still missing, such as a peer half not yet in.
 
+## 4b. The visual board
+
+The user glances at a screen while listening. Next to the brief, build the board in
+[references/board.md](references/board.md): the same verdict, numbers and question numbers, drawn as tiles, progress
+bars, comparison bars, small flow diagrams and real screenshots (what shipped, what's broken, what they'll review).
+Render it with `python3 scripts/board.py board.json <out-dir>`, check it at phone width, and publish it as its own
+private page. The reply gives both links: the brief to paste, the board to look at.
+
 ## 5. Take the return
 
 When the voice model's notes come back, follow [references/return-handoff.md](references/return-handoff.md):
