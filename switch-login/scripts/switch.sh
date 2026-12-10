@@ -69,7 +69,11 @@ if [ -n "${CLAUDE_SWITCH_FILE:-}" ]; then
   printf '%s\n%s\n%s\n' "$id" "$rc" "$goal" >"$CLAUDE_SWITCH_FILE"
   echo "Restarting on the other account${rc:+ with Remote Control}${goal:+, continuing the goal}..."
   # Detached and delayed so this tool call returns before claude is stopped.
-  setsid sh -c 'sleep 1; kill -TERM "$1"' _ "$pid" >/dev/null 2>&1 &
+  # Claude writes its own owner record as it exits, so the claim for the other
+  # account follows the exit. The wrapper claims too; this covers a shell that
+  # loaded an older wrapper.
+  setsid sh -c 'sleep 1; kill -TERM "$1"; while kill -0 "$1" 2>/dev/null; do sleep 0.05; done
+    "$2" "$3" "$4"' _ "$pid" "$HOME/.claude/skills/switch-login/scripts/claim-owner.sh" "$id" "$other" >/dev/null 2>&1 &
   exit 0
 fi
 

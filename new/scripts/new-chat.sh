@@ -132,9 +132,14 @@ elif [ -n "$SESSION" ]; then
 else
   LAUNCH=("${scope[@]}" tmux new-session -d -s "$NAME" -c "$DIR")
 fi
+# Claude Code refuses to resume a conversation another account owns, so the
+# new pane claims it first (after respawn-pane has stopped any old process).
+CLAIM="$HOME/.claude/skills/switch-login/scripts/claim-owner.sh"
 if [ -f "$WRAPPER" ]; then
   OUT=$("${LAUNCH[@]}" "${CLEAN[@]}" CLAUDE_LOGIN2_DIR="$L2" \
-    bash -c 'source "$1"; fn=$2; shift 2; "$fn" "$@"' _ "$WRAPPER" "$FN" "${ARGS[@]}")
+    bash -c 'source "$1"; fn=$2; claim=$3; acct=$4; resume=$5; shift 5
+      [ -n "$resume" ] && [ -x "$claim" ] && { "$claim" "$resume" "$acct" || true; }
+      "$fn" "$@"' _ "$WRAPPER" "$FN" "$CLAIM" "$ACCOUNT" "$RESUME" "${ARGS[@]}")
 elif [ "$ACCOUNT" = second ]; then
   OUT=$("${LAUNCH[@]}" "${CLEAN[@]}" CLAUDE_CONFIG_DIR="$L2" claude "${ARGS[@]}")
 else

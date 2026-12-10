@@ -24,6 +24,9 @@ _claude_login () {
     if [ ! -s "$f" ]; then rm -f -- "$f"; return "$st"; fi
     id=$(sed -n 1p "$f"); rc=$(sed -n 2p "$f"); kick=$(sed -n 3p "$f"); rm -f "$f"
     if [ "$who" = second ]; then who=default; else who=second; fi
+    # Claude Code refuses to resume a conversation another account owns.
+    "$HOME/.claude/skills/switch-login/scripts/claim-owner.sh" "$id" "$who" ||
+      printf 'switch-login: could not hand the conversation to the %s account\n' "$who" >&2
     # Keep the original flags, but replace any session selection with the resume.
     n=$#; skip=0; has_rc=0; has_name=0
     while [ "$n" -gt 0 ]; do
