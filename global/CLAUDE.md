@@ -99,3 +99,6 @@ functionally required. Every visible string must earn its place; when in doubt, 
 ---
 
 **These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
+
+## Rule 14 — Things waiting on the user go in the todo app
+Anything only the user can do (run, log in, buy, download, decide, review, read) goes in the its-everdred/todo list via the `todo` skill, never in chat-start reminders or ~/remind.md.
