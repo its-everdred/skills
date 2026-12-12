@@ -7,6 +7,8 @@ description: Use whenever something waits on the user, on any machine or project
 
 The user's to-do list is one JSON file, `todos.json`, in the `its-everdred/todo` repo. Its web page renders the list, sortable and filterable by type and project. It is the only place for things that wait on the user: chats no longer surface reminders on start, so anything not in the list is lost.
 
+The page is hosted at https://everdred-todo.netlify.app and reads the list from Netlify Blobs (store `todo`, key `todos`) behind the key in `~/.config/ogm/todo-key`; never print or commit that key. `todo.py add` and `done` push the file to the site automatically (a failed push only warns; git stays the backup). `todo.py push` / `pull` sync by hand.
+
 ## Adding
 
 1. Get the repo: `git -C ~/github/todo pull -q` (first time: `gh repo clone its-everdred/todo ~/github/todo`).
