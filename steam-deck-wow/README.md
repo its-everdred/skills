@@ -26,6 +26,12 @@ Check how far setup got and what went wrong (changes nothing):
 curl -sL is.gd/deckwow | bash -s -- --status
 ```
 
+Room for WoW? Checks the Deck and each microSD card against what WoW needs (Forever/Retail want ~128 GB). The script is [`wow-install/space-check.sh`](../wow-install/space-check.sh). Setup also asks where to install before downloading anything, showing free space for each drive:
+
+```bash
+curl -sL is.gd/deckspace | bash
+```
+
 Stuck? On any machine with Claude Code, run `/wow-install` ([skill](../wow-install/SKILL.md)). It checks progress first, then fixes what went wrong.
 
 ## What it does

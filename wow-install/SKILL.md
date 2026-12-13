@@ -14,7 +14,14 @@ Short commands (the script reads prompts from the keyboard even when piped):
 | Start / continue setup | `curl -sL is.gd/deckwow \| bash` |
 | Progress check (read-only) | `curl -sL is.gd/deckwow \| bash -s -- --status` |
 | Resume at step N | `curl -sL is.gd/deckwow \| bash -s -- --from-step N` |
+| Room for WoW? (Deck + microSD, read-only) | `curl -sL is.gd/deckspace \| bash` (or `… \| bash -s -- retail,classic`) |
 | Tuning + addons after WoW downloads | `curl -sL is.gd/deckwow \| bash -s -- --addons-only` |
+
+Scripts:
+- [`steam-deck-wow/setup.sh`](../steam-deck-wow/setup.sh) (`is.gd/deckwow`): the full setup. Re-running is always safe: finished steps are skipped, saved choices (`~/.local/state/steam-deck-wow/state.env`) are reused, so after any stop or crash the fix is usually just to run it again.
+- [`space-check.sh`](./space-check.sh) (`is.gd/deckspace`, in this folder): standalone, read-only. Shows free space on the internal drive (C: in Battle.net) and each microSD card against what the chosen WoW versions need, and the exact `Z:\run\media\…\Games` folder to pick in Battle.net. Exit code 0 = fits internally, 1 = fits only on microSD, 2 = no room.
+
+Before downloading anything, setup.sh asks where WoW should go, listing each drive with its free space and whether it fits (needs: Forever/Retail ~128 GB per Blizzard, Classic ~60, Era/Anniversary ~25, estimates). It stops if the chosen drive is too small unless the user says continue. The choice is saved as `INSTALL_TO` and used to find WoW for addons later.
 
 (`is.gd/deckwow` redirects to `https://raw.githubusercontent.com/its-everdred/skills/steam-deck-wow/steam-deck-wow/setup.sh`.)
 
@@ -37,7 +44,7 @@ Always do this before diagnosing. Steps: 1 preflight · 2 choices · 3 Proton ·
 
 **Then reply** using the format in section 4: progress line, what went wrong, the fix, the resume command.
 
-**Need more detail?** The full log is `~/.local/state/steam-deck-wow/setup.log`. Over SSH: `tail -n 200 ~/.local/state/steam-deck-wow/setup.log; cat ~/.local/state/steam-deck-wow/state.env`. Each run starts with `===== steam-deck-wow <version> · <date> · args: …`; only the last block matters. Prefixes: `=== Step N/8` step start, `OK`/`ERR`/`WRN` status, `RUN` command under a spinner, `ASK q -> a` a question and answer, `MANUAL`/`TODO` steps already shown to the user, `DRY` dry run. `state.env` holds saved choices: FLAVORS, ADDONS, COMPAT, COMPAT_NAME, APPID, STEAM_USER, WOW_DIR, LAUNCH_OPTS.
+**Need more detail?** The full log is `~/.local/state/steam-deck-wow/setup.log`. Over SSH: `tail -n 200 ~/.local/state/steam-deck-wow/setup.log; cat ~/.local/state/steam-deck-wow/state.env`. Each run starts with `===== steam-deck-wow <version> · <date> · args: …`; only the last block matters. Prefixes: `=== Step N/8` step start, `OK`/`ERR`/`WRN` status, `RUN` command under a spinner, `ASK q -> a` a question and answer, `MANUAL`/`TODO` steps already shown to the user, `DRY` dry run. `state.env` holds saved choices: FLAVORS, ADDONS, COMPAT, COMPAT_NAME, APPID, STEAM_USER, WOW_DIR, LAUNCH_OPTS, INSTALL_TO (`internal` or a microSD mount point).
 
 ## 2. Diagnose by step
 
@@ -80,6 +87,8 @@ Always do this before diagnosing. Steps: 1 preflight · 2 choices · 3 Proton ·
 3. Launch it, install Battle.net, then close it. Find the launcher: `find ~/.local/share/Steam/steamapps/compatdata -iname 'Battle.net Launcher.exe' 2>/dev/null`.
 4. Properties > Shortcut: TARGET is the quoted full path. START IN is the folder, without quotes.
 5. Once the game is installed: `--addons-only --wow-dir "<…>/drive_c/Program Files (x86)/World of Warcraft"`.
+
+**Not enough space** (Battle.net shows little free on C:, or `Only N GB free`): C: is the Deck's internal drive (the Proton prefix lives in `~/.local/share/Steam`). Forever and Retail want ~128 GB free (Blizzard's figure); Classic ~60 GB, Era/Anniversary ~25 GB (estimates). Have the user run `curl -sL is.gd/deckspace | bash` ([space-check.sh](./space-check.sh)): it compares the internal drive and each microSD card with what their chosen flavors need, prints the exact `Z:\run\media\…\Games` folder to pick in Battle.net, and lists the biggest things on the internal drive (Steam > Settings > Storage moves games to the card). A 64 GB Deck needs the microSD route.
 
 **Disk (microSD):** in Battle.net, change the install folder to `Z:\run\media\<card>\Games\` (`Z:` is the Deck's `/`). Then run `--addons-only --wow-dir '/run/media/<card>/Games/World of Warcraft'`.
 

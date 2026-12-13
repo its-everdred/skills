@@ -14,6 +14,8 @@
 # Log: ~/.local/state/steam-deck-wow/setup.log
 # Stuck? On any machine with Claude Code: /wow-install (checks progress + what went wrong).
 # Progress check, changes nothing: curl -sL is.gd/deckwow | bash -s -- --status
+# Room for WoW? (Deck + microSD):  curl -sL is.gd/deckspace | bash   (wow-install/space-check.sh)
+# Re-running is safe: finished steps are skipped and saved choices are reused.
 
 set -uo pipefail
 
@@ -35,7 +37,7 @@ PY="$STATE_DIR/sdw.py"
 BNET_SETUP="$DATA_DIR/Battle.net-Setup.exe"
 
 # --- flags -------------------------------------------------------------------
-STATUS=0; DRY=0; ASSUME_YES=0; NO_GUM=0; FROM_STEP=1; ONLY_ADDONS=0
+STATUS=0; SPACE=0; DRY=0; ASSUME_YES=0; NO_GUM=0; FROM_STEP=1; ONLY_ADDONS=0
 OPT_FLAVORS=""; OPT_WOW_DIR=""; OPT_LAUNCH_OPTS=""; OPT_LAUNCH_SET=0; RECHOOSE=0; RETUNE=0
 
 usage() {
@@ -44,6 +46,7 @@ steam-deck-wow setup $SDW_VERSION
 
 Usage: setup.sh [options]
 
+  --space                Check free space (Deck + microSD) against what WoW needs; change nothing.
   --status               Show how far setup got and what went wrong last run; change nothing.
   --dry-run              Print what would happen; change nothing.
   --addons-only          Only tuning + addons (steps 7-8). Run after WoW finishes downloading.
@@ -68,6 +71,7 @@ parse_args() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --status) STATUS=1 ;;
+      --space) SPACE=1 ;;
       --dry-run) DRY=1 ;;
       --addons-only) ONLY_ADDONS=1; FROM_STEP=7 ;;
       --from-step) shift; FROM_STEP="${1:-}" ;;
@@ -287,6 +291,12 @@ FLAVORS=(
   "era|Classic Era / Hardcore|_classic_era_|classic"
   "anniversary|Anniversary realms|_anniversary_|bcc,classic"
 )
+# Free space to plan for, in GB. Forever and Retail: Blizzard lists 128 GB free SSD space.
+# The Classic numbers are estimates (Battle.net shows the exact size on its install screen).
+space_need() {
+  if [ -n "${SDW_NEED_GB:-}" ]; then echo "$SDW_NEED_GB"; return 0; fi  # testing hook
+  case "$1" in forever|retail) echo 128 ;; classic) echo 60 ;; era|anniversary) echo 25 ;; *) echo 128 ;; esac
+}
 # key|name|github repo|what it does|default on
 ADDONS=(
   "consoleport|ConsolePort|seblindfors/ConsolePort|controller UI, the big one for Deck|1"
@@ -325,7 +335,7 @@ addon_field() {
 
 # --- state ----------------------------------------------------------------------
 S_FLAVORS=""; S_ADDONS=""; S_COMPAT=""; S_COMPAT_NAME=""; S_APPID=""; S_STEAM_USER=""; S_WOW_DIR=""
-S_LAUNCH_OPTS=""
+S_LAUNCH_OPTS=""; S_INSTALL_TO=""
 load_state() {
   [ -f "$STATE_FILE" ] || return 0
   local k v
@@ -333,7 +343,7 @@ load_state() {
     case "$k" in
       FLAVORS) S_FLAVORS=$v ;; ADDONS) S_ADDONS=$v ;; COMPAT) S_COMPAT=$v ;;
       COMPAT_NAME) S_COMPAT_NAME=$v ;; APPID) S_APPID=$v ;; STEAM_USER) S_STEAM_USER=$v ;;
-      WOW_DIR) S_WOW_DIR=$v ;; LAUNCH_OPTS) S_LAUNCH_OPTS=$v ;;
+      WOW_DIR) S_WOW_DIR=$v ;; LAUNCH_OPTS) S_LAUNCH_OPTS=$v ;; INSTALL_TO) S_INSTALL_TO=$v ;;
     esac
   done <"$STATE_FILE"
 }
@@ -341,7 +351,7 @@ save_state() {
   is_dry && return 0
   {
     printf 'FLAVORS=%s\nADDONS=%s\nCOMPAT=%s\nCOMPAT_NAME=%s\n' "$S_FLAVORS" "$S_ADDONS" "$S_COMPAT" "$S_COMPAT_NAME"
-    printf 'APPID=%s\nSTEAM_USER=%s\nWOW_DIR=%s\nLAUNCH_OPTS=%s\n' "$S_APPID" "$S_STEAM_USER" "$S_WOW_DIR" "$S_LAUNCH_OPTS"
+    printf 'APPID=%s\nSTEAM_USER=%s\nWOW_DIR=%s\nLAUNCH_OPTS=%s\nINSTALL_TO=%s\n' "$S_APPID" "$S_STEAM_USER" "$S_WOW_DIR" "$S_LAUNCH_OPTS" "$S_INSTALL_TO"
   } >"$STATE_FILE.tmp" && mv "$STATE_FILE.tmp" "$STATE_FILE"
 }
 
@@ -721,11 +731,9 @@ step_preflight() {
   local free_kb free_gb
   free_kb=$(df -Pk "$HOME" | awk 'NR==2{print $4}')
   free_gb=$((free_kb / 1024 / 1024))
-  if [ "$free_gb" -lt 15 ]; then
-    warn "Only ${free_gb} GB free in your home folder. GE-Proton needs ~1.5 GB and WoW 20-110 GB."
-    info "Free space, or install the game to a microSD card (choose a Z:\\run\\media\\... folder in Battle.net)."
-  elif [ "$free_gb" -lt 60 ]; then
-    ok "${free_gb} GB free (enough for Forever/Classic; Retail wants ~100 GB, consider the microSD card)"
+  if [ "$free_gb" -lt 128 ]; then
+    warn "${free_gb} GB free on the Deck's internal drive (Battle.net calls it C:). WoW: Forever and Retail want ~128 GB."
+    info "The space check after step 2 will tell you whether to install WoW to the microSD card. Or run: --space"
   else
     ok "${free_gb} GB free"
   fi
@@ -753,6 +761,57 @@ setup_gum() {
     GUM="$BIN_DIR/gum"; HAVE_GUM=1
   else
     info "Using plain prompts instead (that's fine)."
+  fi
+}
+
+# Runs before anything is downloaded: is there room, and where should WoW go?
+space_gate() {
+  step 2 "Where should WoW go? 💾"
+  local need=0 fl n home_free m mf fits label first_fit="" choice win
+  local -a opts=()
+  for fl in ${S_FLAVORS//,/ }; do n=$(space_need "$fl"); need=$((need + n)); done
+  [ "$need" = 0 ] && need=$(space_need forever)
+  info "Your WoW choice (${S_FLAVORS:-forever}) needs about ${need} GB free."
+  home_free=$(free_gb_of "$HOME"); home_free=${home_free:-0}
+  if [ "$home_free" -ge "$need" ]; then fits="✅ fits"; first_fit=internal; else fits="❌ too small"; fi
+  opts+=("internal|Internal drive (C: in Battle.net): ${home_free} GB free · ${fits}")
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    mf=$(free_gb_of "$m"); mf=${mf:-0}
+    if [ "$mf" -ge "$need" ]; then fits="✅ fits"; [ -z "$first_fit" ] && first_fit=$m; else fits="❌ too small"; fi
+    opts+=("$m|microSD ${m##*/}: ${mf} GB free · ${fits}")
+  done < <(sd_mounts)
+  # Put the saved choice, else the first location that fits, at the top (it's the default).
+  local top=${S_INSTALL_TO:-$first_fit} o
+  local -a ordered=()
+  if [ -n "$top" ]; then for o in "${opts[@]}"; do [ "${o%%|*}" = "$top" ] && ordered+=("$o"); done; fi
+  for o in "${opts[@]}"; do [ "${o%%|*}" = "$top" ] || ordered+=("$o"); done
+  [ "${#opts[@]}" -eq 1 ] && info "No microSD card found. Insert one now and re-run if you want to install there."
+  choice=$(choose_one "Install WoW where? (needs ~${need} GB)" "${ordered[@]}")
+  S_INSTALL_TO=$choice; save_state
+  if [ "$choice" = internal ]; then mf=$home_free; label="the internal drive"; else mf=$(free_gb_of "$choice"); mf=${mf:-0}; label="microSD ${choice##*/}"; fi
+  if [ "$mf" -lt "$need" ]; then
+    bad "Only ${mf} GB free on ${label}; WoW needs ~${need} GB."
+    if is_dry; then return 0; fi
+    if ask_yn "Continue anyway? (Battle.net installs fine; the game download won't fit yet)" n; then
+      SUMMARY_TODO+=("Free up space on ${label} before downloading WoW (check: curl -sL is.gd/deckspace | bash)")
+    else
+      info "Stopped before downloading anything. Free up space or add a bigger microSD card, then run again: curl -sL is.gd/deckwow | bash"
+      [ "$home_free" -lt "$need" ] && [ -n "$STEAM_ROOT" ] && {
+        info "Biggest things on the internal drive:"
+        du -sh "$STEAM_ROOT"/steamapps/common/*/ "$STEAM_ROOT"/steamapps/shadercache 2>/dev/null | sort -rh | head -n 5 | sed "s|$HOME|~|; s|^|     |"
+        info "Steam games can be moved to the microSD card: Steam > Settings > Storage."
+      }
+      trap - EXIT; exit 1
+    fi
+  else
+    ok "WoW goes on ${label} (${mf} GB free)"
+  fi
+  if [ "$choice" != internal ]; then
+    if ! is_dry; then mkdir -p "$choice/Games" 2>/dev/null || warn "Couldn't create $choice/Games (read-only card?)"; fi
+    win="Z:$(printf '%s' "$choice/Games" | tr '/' '\\')"
+    info "When Battle.net asks where to install WoW: Change > drive Z: > ${win}"
+    SUMMARY_TODO+=("In Battle.net's WoW install screen: Change > ${win}")
   fi
 }
 
@@ -1020,6 +1079,7 @@ find_wow_dir() {
   local -a cands=()
   [ -n "$OPT_WOW_DIR" ] && cands+=("$OPT_WOW_DIR")
   [ -n "$S_WOW_DIR" ] && cands+=("$S_WOW_DIR")
+  [ -n "$S_INSTALL_TO" ] && [ "$S_INSTALL_TO" != internal ] && cands+=("$S_INSTALL_TO/Games/World of Warcraft")
   [ -n "$S_APPID" ] && [ -n "$STEAM_ROOT" ] && cands+=("$(prefix_dir)/drive_c/Program Files (x86)/World of Warcraft")
   if [ -n "$STEAM_ROOT" ]; then
     for c in "$STEAM_ROOT"/steamapps/compatdata/*/pfx/drive_c/Program\ Files*/World\ of\ Warcraft; do cands+=("$c"); done
@@ -1198,6 +1258,60 @@ on_exit() {
 # shellcheck disable=SC2329
 on_int() { printf '\n'; warn "Interrupted. Nothing half-written is left behind."; logf "interrupted at step $CURRENT_STEP"; stuck_hint; trap - EXIT; exit 130; }
 
+# --- --space: is there room for WoW? (read-only) ----------------------------------------------
+free_gb_of() { df -Pk "$1" 2>/dev/null | awk 'NR==2{printf "%d", $4/1024/1024}'; }
+sd_mounts() { # mount points of removable media (microSD), one per line
+  if [ -n "${SDW_SD_MOUNTS:-}" ]; then printf '%s\n' "$SDW_SD_MOUNTS"; return 0; fi  # testing hook
+  if command -v findmnt >/dev/null 2>&1; then
+    findmnt -rn -o TARGET 2>/dev/null | grep -E '^/run/media/' | sed 's/\\x20/ /g'
+  else
+    for d in /run/media/*/ /run/media/*/*/; do [ -d "$d" ] && mountpoint -q "$d" 2>/dev/null && printf '%s\n' "${d%/}"; done
+  fi
+}
+space_report() {
+  local need=0 n fl label home_free best="" best_free=0 m mf
+  for fl in ${S_FLAVORS//,/ }; do n=$(space_need "$fl"); need=$((need + n)); label="${label:+$label + }$fl (~${n} GB)"; done
+  if [ "$need" = 0 ]; then need=$(space_need forever); label="forever (~${need} GB, default)"; fi
+  home_free=$(free_gb_of "$HOME")
+  printf '\n%s💾 Room for WoW?%s  Planning for: %s\n\n' "$C_BOLD" "$C_0" "$label"
+  if [ "${home_free:-0}" -ge "$need" ]; then
+    printf '  %s%s%s Internal drive (C: in Battle.net)   %s%s GB free%s, enough\n' "$C_G" "$I_OK" "$C_0" "$C_BOLD" "$home_free" "$C_0"
+  else
+    printf '  %s%s%s Internal drive (C: in Battle.net)   %s%s GB free%s, need ~%s GB\n' "$C_R" "$I_BAD" "$C_0" "$C_BOLD" "${home_free:-?}" "$C_0" "$need"
+  fi
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    mf=$(free_gb_of "$m")
+    if [ "${mf:-0}" -ge "$need" ]; then
+      printf '  %s%s%s microSD %-26s %s%s GB free%s, enough\n' "$C_G" "$I_OK" "$C_0" "$m" "$C_BOLD" "$mf" "$C_0"
+    else
+      printf '  %s%s%s microSD %-26s %s%s GB free%s, need ~%s GB\n' "$C_R" "$I_BAD" "$C_0" "$m" "$C_BOLD" "${mf:-?}" "$C_0" "$need"
+    fi
+    if [ "${mf:-0}" -gt "$best_free" ]; then best=$m; best_free=$mf; fi
+  done < <(sd_mounts)
+  [ -z "$best" ] && printf '  %s-%s No microSD card found (insert one, or check it shows up in Dolphin).\n' "$C_DIM" "$C_0"
+  printf '\n'
+  if [ "${home_free:-0}" -ge "$need" ]; then
+    printf '  ✅ %sInstall to the default C: folder.%s\n' "$C_G" "$C_0"
+  elif [ -n "$best" ] && [ "$best_free" -ge "$need" ]; then
+    local win; win="Z:$(printf '%s' "$best/Games" | tr '/' '\\')"
+    printf '  👉 %sInstall WoW to the microSD card.%s In the Battle.net install screen:\n' "$C_Y" "$C_0"
+    printf '     1. Click %sChange%s next to the install location\n' "$C_BOLD" "$C_0"
+    printf '     2. Pick drive %sZ:%s and go to: %s%s%s  (Z: is the whole Deck; make the Games folder if needed)\n' "$C_BOLD" "$C_0" "$C_BOLD" "$win" "$C_0"
+    printf '     3. Later, for addons: curl -sL is.gd/deckwow | bash -s -- --addons-only --wow-dir "%s/Games/World of Warcraft"\n' "$best"
+  else
+    printf '  ⛔ %sNot enough room anywhere yet.%s Free up space or use a bigger microSD card (256 GB+, A2 speed class recommended).\n' "$C_R" "$C_0"
+  fi
+  [ -n "$STEAM_ROOT" ] || find_steam_root || true
+  if [ "${home_free:-0}" -lt "$need" ] && [ -n "$STEAM_ROOT" ]; then
+    printf '\n  %sBiggest things on the internal drive:%s\n' "$C_DIM" "$C_0"
+    du -sh "$STEAM_ROOT"/steamapps/common/*/ "$STEAM_ROOT"/steamapps/shadercache "$STEAM_ROOT"/steamapps/compatdata "$HOME/Downloads" 2>/dev/null \
+      | sort -rh | head -n 6 | sed "s|$HOME|~|; s|^|     |"
+    printf '  %sSteam games can be moved to the microSD card: Steam > Settings > Storage.%s\n' "$C_DIM" "$C_0"
+  fi
+  printf '\n  %sBlizzard lists 128 GB free SSD space for Forever and Retail; Classic sizes are estimates. Battle.net shows the exact size.%s\n\n' "$C_DIM" "$C_0"
+}
+
 # --- --status: where did setup get to? (read-only) ---------------------------------------------
 status_report() {
   local first_todo=0 detail wd f c
@@ -1211,7 +1325,7 @@ status_report() {
   }
   STATUS_OUT="$STATE_DIR/status.txt"; : >"$STATUS_OUT"
   if [ -f "$LOG" ]; then row 1 ok "Preflight" "Steam: ${STEAM_ROOT:-not found}"; else row 1 todo "Preflight" "setup has never run"; fi
-  if [ -n "$S_FLAVORS" ]; then row 2 ok "Choices" "flavors=$S_FLAVORS addons=${S_ADDONS:-none}"; else row 2 todo "Choices" "none saved"; fi
+  if [ -n "$S_FLAVORS" ]; then row 2 ok "Choices" "flavors=$S_FLAVORS addons=${S_ADDONS:-none} install-to=${S_INSTALL_TO:-not chosen}"; else row 2 todo "Choices" "none saved"; fi
   if [ "$S_COMPAT" = "ge" ] || [[ "$S_COMPAT_NAME" == GE-Proton* ]]; then
     if [ -n "$STEAM_ROOT" ] && [ -f "$STEAM_ROOT/compatibilitytools.d/$S_COMPAT_NAME/proton" ]; then row 3 ok "Proton" "$S_COMPAT_NAME"; else row 3 todo "Proton" "${S_COMPAT_NAME:-GE-Proton} not installed"; fi
   elif [ -n "$S_COMPAT" ]; then row 3 ok "Proton" "${S_COMPAT_NAME:-$S_COMPAT} (ships with Steam)"
@@ -1251,6 +1365,7 @@ find_wow_dir_ro() { # like find_wow_dir but never saves state
 main() {
   parse_args "$@"
   if [ "$STATUS" = 1 ]; then mkdir -p "$STATE_DIR"; load_state; status_report; exit 0; fi
+  if [ "$SPACE" = 1 ]; then mkdir -p "$STATE_DIR"; load_state; space_report; exit 0; fi
   # Running via `curl | bash`? Prompts need the keyboard: read them from the terminal.
   if [ ! -t 0 ] && [ -r /dev/tty ] && [ -w /dev/tty ] && (exec </dev/tty) 2>/dev/null; then exec </dev/tty; fi
   mkdir -p "$STATE_DIR" "$CACHE_DIR"
@@ -1271,6 +1386,7 @@ main() {
   else
     info "Using saved choices: flavors=$S_FLAVORS addons=${S_ADDONS:-none} proton=${S_COMPAT:-?}"
   fi
+  [ "$FROM_STEP" -le 6 ] && space_gate             # before any download
   [ "$FROM_STEP" -le 3 ] && step_proton
   [ "$FROM_STEP" -le 4 ] && step_bnet_download
   [ "$FROM_STEP" -le 5 ] && step_shortcut
