@@ -7,11 +7,13 @@
 #   Battle.net install -> Deck tuning (Config.wtf) -> addons from GitHub releases.
 #
 # Run (in Konsole, Desktop Mode):
-#   bash <(curl -fsSL https://raw.githubusercontent.com/its-everdred/skills/steam-deck-wow/steam-deck-wow/setup.sh)
+#   curl -sL is.gd/deckwow | bash
+# (same as: bash <(curl -fsSL https://raw.githubusercontent.com/its-everdred/skills/steam-deck-wow/steam-deck-wow/setup.sh))
 #
 # Safe to re-run. Never uses sudo. Backs up anything it changes.
 # Log: ~/.local/state/steam-deck-wow/setup.log
-# Stuck? On any machine with Claude Code: /steam-deck-wow-fix and paste the log.
+# Stuck? On any machine with Claude Code: /wow-install (checks progress + what went wrong).
+# Progress check, changes nothing: curl -sL is.gd/deckwow | bash -s -- --status
 
 set -uo pipefail
 
@@ -21,7 +23,7 @@ SHORTCUT_NAME="Battle.net (WoW)"
 GUM_VERSION="0.17.0"
 BNET_URL="https://downloader.battle.net/download/getInstallerForGame?os=win&gameProgram=BATTLENET_APP&version=Live"
 GE_REPO="GloriousEggroll/proton-ge-custom"
-FIX_SKILL="/steam-deck-wow-fix"
+FIX_SKILL="/wow-install"
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/steam-deck-wow"
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/steam-deck-wow"
@@ -33,7 +35,7 @@ PY="$STATE_DIR/sdw.py"
 BNET_SETUP="$DATA_DIR/Battle.net-Setup.exe"
 
 # --- flags -------------------------------------------------------------------
-DRY=0; ASSUME_YES=0; NO_GUM=0; FROM_STEP=1; ONLY_ADDONS=0
+STATUS=0; DRY=0; ASSUME_YES=0; NO_GUM=0; FROM_STEP=1; ONLY_ADDONS=0
 OPT_FLAVORS=""; OPT_WOW_DIR=""; OPT_LAUNCH_OPTS=""; OPT_LAUNCH_SET=0; RECHOOSE=0; RETUNE=0
 
 usage() {
@@ -42,6 +44,7 @@ steam-deck-wow setup $SDW_VERSION
 
 Usage: setup.sh [options]
 
+  --status               Show how far setup got and what went wrong last run; change nothing.
   --dry-run              Print what would happen; change nothing.
   --addons-only          Only tuning + addons (steps 7-8). Run after WoW finishes downloading.
   --from-step N          Resume at step N (1-$TOTAL_STEPS). Earlier choices are reused.
@@ -57,13 +60,14 @@ Usage: setup.sh [options]
 Steps: 1 preflight · 2 choices · 3 Proton · 4 Battle.net installer · 5 Steam shortcut
        6 install Battle.net · 7 Deck tuning · 8 addons
 Log:   $LOG
-Stuck? On any machine with Claude Code: $FIX_SKILL and paste the log.
+Progress: --status (read-only). Stuck? On any machine with Claude Code: $FIX_SKILL
 EOF
 }
 
 parse_args() {
   while [ $# -gt 0 ]; do
     case "$1" in
+      --status) STATUS=1 ;;
       --dry-run) DRY=1 ;;
       --addons-only) ONLY_ADDONS=1; FROM_STEP=7 ;;
       --from-step) shift; FROM_STEP="${1:-}" ;;
@@ -122,7 +126,7 @@ manual() {
 }
 stuck_hint() {
   printf '  %sStuck?%s Log: %s%s%s\n' "$C_Y" "$C_0" "$C_BOLD" "$LOG" "$C_0"
-  printf '         On any machine with Claude Code: %s%s%s and paste the log.\n' "$C_BOLD" "$FIX_SKILL" "$C_0"
+  printf '         On any machine with Claude Code: %s%s%s (it checks progress + reads the log).\n' "$C_BOLD" "$FIX_SKILL" "$C_0"
   printf '         Resume here later with: %s--from-step %s%s\n' "$C_BOLD" "$CURRENT_STEP" "$C_0"
 }
 step_fail() {
@@ -1194,8 +1198,59 @@ on_exit() {
 # shellcheck disable=SC2329
 on_int() { printf '\n'; warn "Interrupted. Nothing half-written is left behind."; logf "interrupted at step $CURRENT_STEP"; stuck_hint; trap - EXIT; exit 130; }
 
+# --- --status: where did setup get to? (read-only) ---------------------------------------------
+status_report() {
+  local first_todo=0 detail wd f c
+  find_steam_root || true
+  [ -n "$S_STEAM_USER" ] || { [ -n "$STEAM_ROOT" ] && S_STEAM_USER=$(find_steam_user); }
+  printf '\n%s🧭 WoW on Steam Deck: setup progress%s\n\n' "$C_BOLD" "$C_0"
+  row() { # row N state(ok|todo|skip) "label" "detail"
+    local m; case "$2" in ok) m="$C_G$I_OK$C_0" ;; skip) m="$C_DIM-$C_0" ;; *) m="$C_R$I_BAD$C_0"; [ "$first_todo" = 0 ] && first_todo=$1 ;; esac
+    printf '  %s %sStep %d%s %-24s %s%s%s\n' "$m" "$C_BOLD" "$1" "$C_0" "$3" "$C_DIM" "$4" "$C_0"
+    printf 'STATUS step=%s state=%s %s | %s\n' "$1" "$2" "$3" "$4" >>"$STATUS_OUT"
+  }
+  STATUS_OUT="$STATE_DIR/status.txt"; : >"$STATUS_OUT"
+  if [ -f "$LOG" ]; then row 1 ok "Preflight" "Steam: ${STEAM_ROOT:-not found}"; else row 1 todo "Preflight" "setup has never run"; fi
+  if [ -n "$S_FLAVORS" ]; then row 2 ok "Choices" "flavors=$S_FLAVORS addons=${S_ADDONS:-none}"; else row 2 todo "Choices" "none saved"; fi
+  if [ "$S_COMPAT" = "ge" ] || [[ "$S_COMPAT_NAME" == GE-Proton* ]]; then
+    if [ -n "$STEAM_ROOT" ] && [ -f "$STEAM_ROOT/compatibilitytools.d/$S_COMPAT_NAME/proton" ]; then row 3 ok "Proton" "$S_COMPAT_NAME"; else row 3 todo "Proton" "${S_COMPAT_NAME:-GE-Proton} not installed"; fi
+  elif [ -n "$S_COMPAT" ]; then row 3 ok "Proton" "${S_COMPAT_NAME:-$S_COMPAT} (ships with Steam)"
+  else row 3 todo "Proton" "not chosen yet"; fi
+  if [ -f "$BNET_SETUP" ] && [ "$(head -c2 "$BNET_SETUP")" = MZ ]; then row 4 ok "Battle.net installer" "$BNET_SETUP"; else row 4 todo "Battle.net installer" "not downloaded"; fi
+  f="$STEAM_ROOT/userdata/$S_STEAM_USER/config/shortcuts.vdf"
+  if [ -n "$S_APPID" ] && [ -f "$f" ] && grep -aqF "$SHORTCUT_NAME" "$f"; then row 5 ok "Steam shortcut" "'$SHORTCUT_NAME' (appid $S_APPID)"; else row 5 todo "Steam shortcut" "not in Steam yet"; fi
+  if [ -n "$S_APPID" ] && [ -n "$STEAM_ROOT" ] && [ -f "$(launcher_path)" ]; then row 6 ok "Battle.net installed" "in Proton prefix $S_APPID"; else row 6 todo "Battle.net installed" "launcher not found"; fi
+  if find_wow_dir_ro; then wd=$WOW_DIR
+    c=$(cd "$wd" && ls -d _*_ 2>/dev/null | tr '\n' ' ')
+    if compgen -G "$STATE_DIR/tuned-*" >/dev/null; then row 7 ok "WoW + Deck tuning" "$c in $wd"; else row 7 todo "WoW + Deck tuning" "WoW found ($c), not tuned yet"; fi
+    c=0; for f in "$STATE_DIR"/addons-*.txt; do [ -f "$f" ] && c=$((c + $(wc -l <"$f"))); done
+    if [ "$c" -gt 0 ]; then row 8 ok "Addons" "$c installed"; elif [ -z "$S_ADDONS" ] && [ -n "$S_FLAVORS" ]; then row 8 skip "Addons" "none chosen"; else row 8 todo "Addons" "not installed"; fi
+  else row 7 todo "WoW + Deck tuning" "WoW not downloaded yet (finish it in Battle.net)"; row 8 todo "Addons" "waits for WoW"; fi
+  if [ -f "$LOG" ]; then
+    local block; block=$(awk '/^===== steam-deck-wow /{b=""} {b=b $0 "\n"} END{printf "%s", b}' "$LOG")
+    printf '\n  %sLast run:%s %s\n' "$C_BOLD" "$C_0" "$(printf '%s' "$block" | head -n1 | sed 's/^===== //')"
+    detail=$(printf '%s' "$block" | grep -E ' ERR |interrupted at step' | head -n3)
+    if [ -n "$detail" ]; then printf '  %sWhat went wrong:%s\n' "$C_R" "$C_0"; printf '%s\n' "$detail" | sed 's/^[0-9-]* [0-9:]* /    /'
+    else printf '  %sNo errors in the last run.%s\n' "$C_G" "$C_0"; fi
+    printf 'LASTRUN %s\n%s\n' "$(printf '%s' "$block" | head -n1)" "$detail" >>"$STATUS_OUT"
+  fi
+  printf '\n'
+  case "$first_todo" in
+    0) printf '  🎉 %sAll done.%s Launch "%s" from Steam.\n' "$C_G" "$C_0" "$SHORTCUT_NAME" ;;
+    1) printf '  %sNext:%s curl -sL is.gd/deckwow | bash\n' "$C_BOLD" "$C_0" ;;
+    7|8) printf '  %sNext:%s once WoW is downloaded: curl -sL is.gd/deckwow | bash -s -- --addons-only\n' "$C_BOLD" "$C_0" ;;
+    *) printf '  %sNext:%s curl -sL is.gd/deckwow | bash -s -- --from-step %s\n' "$C_BOLD" "$C_0" "$first_todo" ;;
+  esac
+  printf '  %sStuck?%s On any machine with Claude Code: %s%s%s (full log: %s)\n\n' "$C_Y" "$C_0" "$C_BOLD" "$FIX_SKILL" "$C_0" "$LOG"
+}
+find_wow_dir_ro() { # like find_wow_dir but never saves state
+  local save_bak; save_bak=$(declare -f save_state); save_state() { :; }
+  find_wow_dir; local r=$?; eval "$save_bak"; return $r
+}
+
 main() {
   parse_args "$@"
+  if [ "$STATUS" = 1 ]; then mkdir -p "$STATE_DIR"; load_state; status_report; exit 0; fi
   # Running via `curl | bash`? Prompts need the keyboard: read them from the terminal.
   if [ ! -t 0 ] && [ -r /dev/tty ] && [ -w /dev/tty ] && (exec </dev/tty) 2>/dev/null; then exec </dev/tty; fi
   mkdir -p "$STATE_DIR" "$CACHE_DIR"

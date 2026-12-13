@@ -1,21 +1,43 @@
 ---
-name: steam-deck-wow-fix
-description: Use for "/steam-deck-wow-fix", or when the steam-deck-wow setup.sh (World of Warcraft / WoW Forever / Battle.net on a Steam Deck) failed, stalled, or WoW/Battle.net misbehaves on a Deck afterwards. Reads the script's log, maps the failing step to a diagnosis and the exact manual fix, and gives the flag to resume with. Works from any machine; the user runs the commands on the Deck.
+name: wow-install
+description: Use for "/wow-install", or whenever the user is installing World of Warcraft (WoW Forever / Retail / Classic) on a Steam Deck with the steam-deck-wow setup.sh, asks how far that setup got, or says it failed, stalled or WoW/Battle.net misbehaves on the Deck. First works out whether setup has started and which of its 8 steps are done, then what went wrong, then gives the exact fix and the command to resume. Works from any machine; the user runs commands on the Deck.
 ---
 
-# Steam Deck WoW fix
+# /wow-install: WoW on Steam Deck
 
-The companion to [`steam-deck-wow/setup.sh`](../steam-deck-wow/setup.sh). The user is usually *not* running Claude on the Deck. They paste the log here, or they are SSH'd into the Deck from this machine. You diagnose the problem and hand back commands to paste into Konsole on the Deck. Never ask them to install Claude or sign into git on the Deck.
+Companion to [`steam-deck-wow/setup.sh`](../steam-deck-wow/setup.sh). The user is usually *not* running Claude on the Deck and is typing on its on-screen keyboard, so keep anything they must type on the Deck short. Never ask them to install Claude or sign into git on the Deck.
 
-## 1. Get the log
+Short commands (the script reads prompts from the keyboard even when piped):
 
-- Path on the Deck: `~/.local/state/steam-deck-wow/setup.log`. Each run appends a block that starts with `===== steam-deck-wow <version> · <date> · args: …`. Only the **last** block matters.
-- If you have shell access to the Deck (SSH or a local session), read it: `tail -n 300 ~/.local/state/steam-deck-wow/setup.log`. Also read `~/.local/state/steam-deck-wow/state.env` (saved choices: FLAVORS, ADDONS, COMPAT, COMPAT_NAME, APPID, STEAM_USER, WOW_DIR, LAUNCH_OPTS).
-- Otherwise ask the user to run this in Konsole and paste the output:
-  ```bash
-  tail -n 200 ~/.local/state/steam-deck-wow/setup.log; echo ---; cat ~/.local/state/steam-deck-wow/state.env
-  ```
-- Log line prefixes: `=== Step N/8` marks the start of a step. `OK`, `ERR` and `WRN` are status lines. `RUN` is a command started under a spinner (its output follows). `ASK q -> a` is a question and its answer. `MANUAL` and `TODO` are the steps the script already printed for the user. `DRY` is a dry run, where nothing happened. The first `ERR` in the last block is usually the cause. A block with `interrupted at step N` means the user pressed Ctrl-C.
+| Purpose | Type in Konsole on the Deck |
+|---|---|
+| Start / continue setup | `curl -sL is.gd/deckwow \| bash` |
+| Progress check (read-only) | `curl -sL is.gd/deckwow \| bash -s -- --status` |
+| Resume at step N | `curl -sL is.gd/deckwow \| bash -s -- --from-step N` |
+| Tuning + addons after WoW downloads | `curl -sL is.gd/deckwow \| bash -s -- --addons-only` |
+
+(`is.gd/deckwow` redirects to `https://raw.githubusercontent.com/its-everdred/skills/steam-deck-wow/steam-deck-wow/setup.sh`.)
+
+## 1. First: has setup started, and how far did it get?
+
+Always do this before diagnosing. Steps: 1 preflight · 2 choices · 3 Proton · 4 Battle.net installer · 5 Steam shortcut · 6 Battle.net installed · 7 WoW downloaded + Deck tuning · 8 addons.
+
+**Get the progress report**, in this order of preference:
+1. Shell access to the Deck (SSH, e.g. `ssh deck@steamdeck`, or a local session): run
+   `curl -sL is.gd/deckwow | bash -s -- --status` and read its output. It changes nothing; it also writes a plain-text copy to `~/.local/state/steam-deck-wow/status.txt` (`STATUS step=N state=ok|todo|skip …` lines plus `LASTRUN`).
+2. Otherwise ask the user to type the `--status` command above on the Deck and send a photo/screenshot or the text of what it prints.
+3. If they can't run anything, ask what they last saw on screen and which step number it showed.
+
+**Read it:**
+- Every step `✗` and "setup has never run" → setup hasn't started. Give them `curl -sL is.gd/deckwow | bash`, and say it takes ~10 min to reach the Battle.net sign-in.
+- The first `✗` is where it stopped. Report it as "Steps 1–N done ✓, stopped at step M: <label>".
+- Steps 7–8 `✗` with "WoW not downloaded yet" and 1–6 `✓` → nothing is wrong: the game is still downloading in Battle.net. Tell them to run `--addons-only` once it finishes.
+- "What went wrong" lists the `ERR` lines (and any `interrupted at step N`) from the **last** run. Map them with the table in section 2.
+- All `✓` → done; any remaining issue is in section 3.
+
+**Then reply** using the format in section 4: progress line, what went wrong, the fix, the resume command.
+
+**Need more detail?** The full log is `~/.local/state/steam-deck-wow/setup.log`. Over SSH: `tail -n 200 ~/.local/state/steam-deck-wow/setup.log; cat ~/.local/state/steam-deck-wow/state.env`. Each run starts with `===== steam-deck-wow <version> · <date> · args: …`; only the last block matters. Prefixes: `=== Step N/8` step start, `OK`/`ERR`/`WRN` status, `RUN` command under a spinner, `ASK q -> a` a question and answer, `MANUAL`/`TODO` steps already shown to the user, `DRY` dry run. `state.env` holds saved choices: FLAVORS, ADDONS, COMPAT, COMPAT_NAME, APPID, STEAM_USER, WOW_DIR, LAUNCH_OPTS.
 
 ## 2. Diagnose by step
 
@@ -67,8 +89,9 @@ The companion to [`steam-deck-wow/setup.sh`](../steam-deck-wow/setup.sh). The us
 
 ## 4. Reply format
 
-1. One line: what failed and why.
-2. The numbered fix as paste-ready Konsole commands (use `~` paths, no sudo). Include the resume command with the right flag, using the same `bash <(curl -fsSL https://raw.githubusercontent.com/its-everdred/skills/steam-deck-wow/steam-deck-wow/setup.sh) <flags>` form.
-3. If the log doesn't match any row, ask for the full last block. If you have shell access, `python3 -I ~/.local/state/steam-deck-wow/sdw.py` holds the script's VDF/zip helpers: `shortcut-get <shortcuts.vdf> <appid> 'Battle.net (WoW)'` and `compat-get <config.vdf> <appid>` show the current Steam state.
+1. Progress: "Steps 1–N done ✓ · stopped at step M: <label>" (or "setup hasn't started").
+2. What went wrong: one line, the cause in plain words.
+3. The numbered fix as paste-ready Konsole commands (use `~` paths, no sudo). Include the resume command with the right flag in the short form: `curl -sL is.gd/deckwow | bash -s -- <flags>`.
+4. If the log doesn't match any row, ask for the full last block. If you have shell access, `python3 -I ~/.local/state/steam-deck-wow/sdw.py` holds the script's VDF/zip helpers: `shortcut-get <shortcuts.vdf> <appid> 'Battle.net (WoW)'` and `compat-get <config.vdf> <appid>` show the current Steam state.
 
 Never delete a prefix, `compatdata` folder, WoW folder or `AddOns` folder. Rename or back up instead. Edit Steam's VDF files only while Steam is fully closed.

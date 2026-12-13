@@ -9,7 +9,7 @@ Supported versions: **WoW: Forever** (Blizzard's 2026 game, the default), Retail
 On the Deck: **Power > Switch to Desktop**, open **Konsole**, paste:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/its-everdred/skills/steam-deck-wow/steam-deck-wow/setup.sh)
+curl -sL is.gd/deckwow | bash
 ```
 
 `curl -fsSL … | bash` also works, because the script reads its prompts from the terminal.
@@ -17,8 +17,16 @@ bash <(curl -fsSL https://raw.githubusercontent.com/its-everdred/skills/steam-de
 Once WoW has finished downloading in Battle.net, run it again to install addons and apply the Deck tuning:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/its-everdred/skills/steam-deck-wow/steam-deck-wow/setup.sh) --addons-only
+curl -sL is.gd/deckwow | bash -s -- --addons-only
 ```
+
+Check how far setup got and what went wrong (changes nothing):
+
+```bash
+curl -sL is.gd/deckwow | bash -s -- --status
+```
+
+Stuck? On any machine with Claude Code, run `/wow-install` ([skill](../wow-install/SKILL.md)). It checks progress first, then fixes what went wrong.
 
 ## What it does
 
@@ -80,7 +88,7 @@ These have no GitHub release a script can fetch, so install them with [WowUp-CF]
 
 ## When something breaks
 
-Each failure prints the log path and the step to resume from. On any machine with Claude Code, run `/steam-deck-wow-fix` and paste the log. That skill ([`../steam-deck-wow-fix`](../steam-deck-wow-fix)) maps each failure to its manual fix and tells you which flag to resume with.
+Each failure prints the log path and the step to resume from. On any machine with Claude Code, run `/wow-install` and paste the log. That skill ([`../wow-install`](../wow-install)) maps each failure to its manual fix and tells you which flag to resume with.
 
 Common fixes:
 
