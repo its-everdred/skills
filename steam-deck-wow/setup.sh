@@ -19,7 +19,7 @@
 
 set -uo pipefail
 
-SDW_VERSION="1.0.0"
+SDW_VERSION="3.0.0"
 TOTAL_STEPS=8
 SHORTCUT_NAME="Battle.net (WoW)"
 GUM_VERSION="0.17.0"
@@ -37,7 +37,7 @@ PY="$STATE_DIR/sdw.py"
 BNET_SETUP="$DATA_DIR/Battle.net-Setup.exe"
 
 # --- flags -------------------------------------------------------------------
-STATUS=0; SPACE=0; DRY=0; ASSUME_YES=0; NO_GUM=0; FROM_STEP=1; ONLY_ADDONS=0
+STATUS=0; SPACE=0; BNET_FOLDER=0; DRY=0; ASSUME_YES=0; NO_GUM=0; FROM_STEP=1; ONLY_ADDONS=0
 OPT_FLAVORS=""; OPT_WOW_DIR=""; OPT_LAUNCH_OPTS=""; OPT_LAUNCH_SET=0; RECHOOSE=0; RETUNE=0
 
 usage() {
@@ -46,6 +46,8 @@ steam-deck-wow setup $SDW_VERSION
 
 Usage: setup.sh [options]
 
+  --bnet-folder          Set Battle.net's default install folder to your chosen drive (e.g. D:\Games)
+                         by editing its settings file (Battle.net must be closed). Backs it up first.
   --space                Check free space (Deck + microSD) against what WoW needs; change nothing.
   --status               Show how far setup got and what went wrong last run; change nothing.
   --dry-run              Print what would happen; change nothing.
@@ -72,6 +74,7 @@ parse_args() {
     case "$1" in
       --status) STATUS=1 ;;
       --space) SPACE=1 ;;
+      --bnet-folder) BNET_FOLDER=1 ;;
       --dry-run) DRY=1 ;;
       --addons-only) ONLY_ADDONS=1; FROM_STEP=7 ;;
       --from-step) shift; FROM_STEP="${1:-}" ;;
@@ -1027,7 +1030,7 @@ step_bnet_install() {
   local lp; lp=$(launcher_path)
   if [ -f "$lp" ]; then
     ok "Battle.net is already installed in the shortcut's prefix"
-    retarget_shortcut; start_steam || true; return 0
+    retarget_shortcut; set_bnet_folder || true; start_steam || true; return 0
   fi
   if is_dry; then
     dryp "start Steam, run steam://rungameid/$(gameid) (Battle.net installer under $S_COMPAT_NAME)"
@@ -1069,6 +1072,7 @@ step_bnet_install() {
   local i
   for i in $(seq 1 30); do pgrep -f 'Battle\.net.*\.exe' >/dev/null 2>&1 || break; sleep 1; done
   retarget_shortcut
+  set_bnet_folder || true
   start_steam || warn "Start Steam yourself."
 }
 
@@ -1258,6 +1262,107 @@ on_exit() {
 # shellcheck disable=SC2329
 on_int() { printf '\n'; warn "Interrupted. Nothing half-written is left behind."; logf "interrupted at step $CURRENT_STEP"; stuck_hint; trap - EXIT; exit 130; }
 
+# --- Battle.net default install folder -----------------------------------------------------
+# Battle.net keeps it in drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config
+# (JSON). We look for the existing *InstallPath* key rather than assuming its exact name.
+bnet_prefix() { # prints the pfx dir that has Battle.net installed
+  local d
+  if [ -n "$S_APPID" ] && [ -f "$(launcher_path)" ]; then prefix_dir; return 0; fi
+  for d in "$STEAM_ROOT"/steamapps/compatdata/*/pfx; do
+    [ -f "$d/drive_c/Program Files (x86)/Battle.net/Battle.net Launcher.exe" ] && { printf '%s\n' "$d"; return 0; }
+  done
+  return 1
+}
+drive_letter_for() { # drive_letter_for <pfx> <unix dir> -> "D" if a Proton drive maps to it (or a parent)
+  local pfx=$1 dir=$2 l t
+  for l in "$pfx"/dosdevices/[a-y]:; do
+    [ -L "$l" ] || continue
+    t=$(readlink -f "$l" 2>/dev/null) || continue
+    [ "$t" = / ] && continue
+    case "$dir/" in "$t"/*) basename "$l" | tr -d ':' | tr '[:lower:]' '[:upper:]'; return 0 ;; esac
+  done
+  return 1
+}
+set_bnet_folder() {
+  printf '\n  %s📁 Battle.net default install folder%s\n' "$C_BOLD" "$C_0"; logf "--- bnet-folder"
+  local pfx cfg letter win sub d mf best="" best_free=0
+  if [ -z "$S_INSTALL_TO" ]; then   # older runs didn't save a choice: offer the roomiest card
+    while IFS= read -r d; do [ -n "$d" ] || continue; mf=$(free_gb_of "$d"); mf=${mf:-0}
+      if [ "$mf" -gt "$best_free" ]; then best=$d; best_free=$mf; fi
+    done < <(sd_mounts)
+    if [ -n "$best" ] && ask_yn "Install games to microSD ${best##*/} (${best_free} GB free)?" y; then
+      S_INSTALL_TO=$best; save_state
+    else
+      S_INSTALL_TO=internal; save_state
+    fi
+  fi
+  if [ "$S_INSTALL_TO" = internal ]; then
+    info "WoW is set to install on the internal drive, so Battle.net's default (C:) is right."
+    info "To use the microSD card instead: curl -sL is.gd/deckwow | bash -s -- --from-step 2"
+    return 0
+  fi
+  pfx=$(bnet_prefix) || { bad "Battle.net isn't installed in Proton yet. Run setup first."; return 1; }
+  cfg="$pfx/drive_c/users/steamuser/AppData/Roaming/Battle.net/Battle.net.config"
+  if letter=$(drive_letter_for "$pfx" "$S_INSTALL_TO"); then
+    sub=${S_INSTALL_TO#"$(readlink -f "$pfx/dosdevices/$(printf %s "$letter" | tr "[:upper:]" "[:lower:]"):")"}; sub=${sub#/}
+    win="$letter:/${sub:+$sub/}Games/"
+  else
+    win="Z:${S_INSTALL_TO}/Games/"   # Z: is the whole Deck in Proton
+  fi
+  is_dry && { dryp "set Battle.net default install folder to $win in $cfg"; return 0; }
+  mkdir -p "$S_INSTALL_TO/Games" || { bad "Couldn't create $S_INSTALL_TO/Games (card read-only?)"; return 1; }
+  if [ ! -f "$cfg" ]; then
+    bad "Battle.net's settings file doesn't exist yet."
+    info "Open Battle.net from Steam once, sign in, close it, then run: curl -sL is.gd/deckwow | bash -s -- --bnet-folder"
+    return 1
+  fi
+  if pgrep -f 'Battle\.net.*\.exe' >/dev/null 2>&1; then
+    warn "Battle.net is open. It rewrites its settings when it closes, so close it first (Battle.net menu > Exit)."
+    pause_enter "Press Enter once Battle.net is fully closed…"
+    local i; for i in $(seq 1 20); do pgrep -f 'Battle\.net.*\.exe' >/dev/null 2>&1 || break; sleep 1; done
+    if pgrep -f 'Battle\.net.*\.exe' >/dev/null 2>&1; then bad "Battle.net is still running."; return 1; fi
+  fi
+  backup_file "$cfg" bnet >/dev/null
+  local out rc
+  out=$(python3 -I - "$cfg" "$win" <<'PYEOF'
+import json, sys
+path, new = sys.argv[1], sys.argv[2]
+with open(path, encoding="utf-8-sig") as f:
+    data = json.load(f)
+found = []
+def walk(o, trail):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if "installpath" in k.lower() and "default" in k.lower() and isinstance(v, str):
+                found.append((o, k, trail + [k], v))
+            walk(v, trail + [k])
+walk(data, [])
+if found:
+    for o, k, trail, old in found:
+        o[k] = new
+        print("updated %s: %s -> %s" % (".".join(trail), old, new))
+else:
+    data.setdefault("Client", {}).setdefault("Install", {})["DefaultInstallPath"] = new
+    print("added Client.Install.DefaultInstallPath = %s (no existing key found)" % new)
+    sys.stderr.write("NOKEY\n")
+with open(path + ".tmp", "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=4)
+import os; os.replace(path + ".tmp", path)
+PYEOF
+) 2>"$STATE_DIR/bnet-folder.err"; rc=$?
+  logf "bnet-folder: $out"
+  if [ "$rc" != 0 ]; then
+    bad "Couldn't update Battle.net's settings (backup in $STATE_DIR/backups)."; cat "$STATE_DIR/bnet-folder.err" >>"$LOG"; stuck_hint; return 1
+  fi
+  ok "Battle.net default install folder → ${win//\//\\}"
+  info "$out"
+  if grep -q NOKEY "$STATE_DIR/bnet-folder.err"; then
+    warn "Battle.net had no default-folder entry yet, so one was added. Check Battle.net > Settings > Downloads shows ${win//\//\\}."
+  fi
+  SUMMARY_DONE+=("Battle.net will install games to ${win//\//\\} (microSD)")
+  return 0
+}
+
 # --- --space: is there room for WoW? (read-only) ----------------------------------------------
 free_gb_of() { df -Pk "$1" 2>/dev/null | awk 'NR==2{printf "%d", $4/1024/1024}'; }
 sd_mounts() { # mount points of removable media (microSD), one per line
@@ -1366,6 +1471,7 @@ main() {
   parse_args "$@"
   if [ "$STATUS" = 1 ]; then mkdir -p "$STATE_DIR"; load_state; status_report; exit 0; fi
   if [ "$SPACE" = 1 ]; then mkdir -p "$STATE_DIR"; load_state; space_report; exit 0; fi
+  if [ "$BNET_FOLDER" = 1 ]; then mkdir -p "$STATE_DIR"; load_state; find_steam_root || true; set_bnet_folder; exit $?; fi
   # Running via `curl | bash`? Prompts need the keyboard: read them from the terminal.
   if [ ! -t 0 ] && [ -r /dev/tty ] && [ -w /dev/tty ] && (exec </dev/tty) 2>/dev/null; then exec </dev/tty; fi
   mkdir -p "$STATE_DIR" "$CACHE_DIR"

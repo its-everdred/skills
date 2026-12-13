@@ -32,6 +32,12 @@ Room for WoW? Checks the Deck and each microSD card against what WoW needs (Fore
 curl -sL is.gd/deckspace | bash
 ```
 
+Battle.net's folder picker won't let you choose the microSD card? Close Battle.net and run this. It sets Battle.net's default install folder to the card (e.g. `D:\Games`), backing up its settings first. Setup does this automatically after installing Battle.net if you chose the card:
+
+```bash
+curl -sL is.gd/deckbnet | bash
+```
+
 Stuck? On any machine with Claude Code, run `/wow-install` ([skill](../wow-install/SKILL.md)). It checks progress first, then fixes what went wrong.
 
 ## What it does
