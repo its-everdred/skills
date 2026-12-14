@@ -8,6 +8,7 @@ REAL_HOME=$HOME
 T=$(mktemp -d)
 trap 'rm -rf -- "$T"' EXIT
 export HOME="$T/home" SHELL=/bin/bash
+export NEW_CHAT_NO_WINDOW=1   # never open a real terminal window
 export XDG_RUNTIME_DIR="$T/runtime"
 mkdir -p "$XDG_RUNTIME_DIR"
 [ "$HOME" != "$REAL_HOME" ] || { echo "refusing: HOME is the real home" >&2; exit 1; }
@@ -25,7 +26,7 @@ echo '# rules' > "$HOME/.claude/CLAUDE.md"
 echo '{"secret":1}' > "$HOME/.claude/.credentials.json"
 echo '{}' > "$HOME/.claude/.claude.json"
 : > "$HOME/.bashrc"
-P="$HOME/.claude-2"
+P="$(cd "$HOME" && pwd -P)/.claude-2"   # resolved like setup.sh does (macOS: /var -> /private/var)
 
 if bash "$HERE/setup.sh" / >/dev/null 2>&1; then fail "rejects / as the profile"; else ok "rejects / as the profile"; fi
 if bash "$HERE/setup.sh" "$HOME" >/dev/null 2>&1; then fail "rejects HOME as the profile"; else ok "rejects HOME as the profile"; fi
@@ -61,7 +62,7 @@ else
   fail "generated rc defines the named command"
 fi
 check "rc backed up before the first edit" 'ls "$HOME"/.bashrc.bak.* >/dev/null 2>&1'
-check "only one backup after two runs" '[ "$(ls "$HOME"/.bashrc.bak.* | wc -l)" = 1 ]'
+check "only one backup after two runs" '[ "$(ls "$HOME"/.bashrc.bak.* | wc -l)" -eq 1 ]'
 check "skill installed" '[ -f "$HOME/.claude/skills/switch-login/claude-login.sh" ]'
 check "second run says nothing changed" 'grep -q "nothing changed" <<<"$out2"'
 check "prints the login step" 'grep -q "/login" <<<"$out1"'

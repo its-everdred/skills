@@ -5,8 +5,25 @@
 # account, with this session's permission flags and Remote Control on.
 #
 # Usage: move.sh [SESSION]
+# macOS ships bash 3.2; this script needs 4.4+ (mapfile, empty arrays under set -u).
+if [ "$(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] ))" -lt 404 ]; then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [ -x "$b" ] && exec "$b" "$0" "$@"; done
+  echo "$(basename -- "$0"): needs bash 4.4 or newer (on macOS: brew install bash)" >&2; exit 1
+fi
 set -euo pipefail
 umask 077
+
+# Run a command in a new session so it outlives this claude process. macOS has no setsid.
+detach() {
+  if command -v setsid >/dev/null; then setsid "$@"
+  else python3 -I -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"; fi
+}
+# Working directory of PID: /proc on Linux, lsof on macOS, else ours.
+proc_cwd() {
+  local d
+  d=$(readlink "/proc/$1/cwd" 2>/dev/null) || d=$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p') || d=
+  if [ -n "$d" ]; then printf '%s\n' "$d"; else pwd; fi
+}
 
 id="${CLAUDE_CODE_SESSION_ID:?not inside a Claude Code session}"
 pid="${CLAUDE_PID:?not inside a Claude Code session}"
@@ -24,7 +41,7 @@ fi
 
 runtime=${XDG_RUNTIME_DIR:-/tmp}
 [ -d "$runtime" ] && [ -w "$runtime" ] || runtime=/tmp
-dir=$(readlink "/proc/$pid/cwd" 2>/dev/null || pwd)
+dir=$(proc_cwd "$pid")
 # Read the permission flags now, before the process is gone.
 mapfile -t flags < <("$launcher" --print-flags "$pid")
 log="$runtime/claude-move-$(printf '%s' "$id" | tr -c 'A-Za-z0-9_-' '_').log"
@@ -32,5 +49,5 @@ log="$runtime/claude-move-$(printf '%s' "$id" | tr -c 'A-Za-z0-9_-' '_').log"
 echo "Moving this chat to a window of the tmux session '$session' (tmux attach -t $session)..."
 # Stop this process before resuming so two processes never write the same
 # transcript. Detached and delayed so this tool call returns first.
-setsid bash -c 'sleep 1; kill -TERM "$1"; sleep 2; shift; exec "$@"' \
+detach bash -c 'sleep 1; kill -TERM "$1"; sleep 2; shift; exec "$@"' \
   _ "$pid" "$launcher" --resume "$id" --session "$session" "$dir" -- "${flags[@]}" >"$log" 2>&1 &

@@ -11,7 +11,15 @@
 # file. Safe to run again: a second run changes nothing. Refuses to touch a path
 # that exists but is not what it would create. Never links, copies or prints the
 # per-account files (.credentials.json, .claude.json, sessions/).
+# macOS ships bash 3.2; this script needs 4.4+ (mapfile, empty arrays under set -u).
+if [ "$(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] ))" -lt 404 ]; then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [ -x "$b" ] && exec "$b" "$0" "$@"; done
+  echo "$(basename -- "$0"): needs bash 4.4 or newer (on macOS: brew install bash)" >&2; exit 1
+fi
 set -euo pipefail
+
+# GNU `realpath -m` (resolve, allowing missing parts); macOS's realpath has no -m.
+abspath() { realpath -m -- "$1" 2>/dev/null || python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 
 SHARED=(CLAUDE.md settings.json skills plugins projects todos file-history
   history.jsonl session-env shell-snapshots)
@@ -31,7 +39,7 @@ P=${P:-$HOME/.claude-2}
 case "$P" in /*) ;; *) P="$PWD/$P" ;; esac
 P=${P%/}
 [ -n "$P" ] || { echo "setup: the second profile cannot be /" >&2; exit 1; }
-P=$(realpath -m -- "$P")
+P=$(abspath "$P")
 if [ -z "$RC" ]; then
   case "$(basename -- "${SHELL:-bash}")" in zsh) RC="$HOME/.zshrc" ;; *) RC="$HOME/.bashrc" ;; esac
 fi
@@ -47,8 +55,8 @@ NAME_LINE="export CLAUDE_LOGIN2_NAME=\"$NAME\""
 
 [ -d "$SRC" ] || { echo "setup: $SRC does not exist; run claude once first" >&2; exit 1; }
 [ "$P" != / ] || { echo "setup: the second profile cannot be /" >&2; exit 1; }
-[ "$P" != "$(realpath -m -- "$HOME")" ] || { echo "setup: the second profile cannot be HOME" >&2; exit 1; }
-[ "$P" != "$(realpath -m -- "$SRC")" ] || { echo "setup: the second profile cannot be $SRC" >&2; exit 1; }
+[ "$P" != "$(abspath "$HOME")" ] || { echo "setup: the second profile cannot be HOME" >&2; exit 1; }
+[ "$P" != "$(abspath "$SRC")" ] || { echo "setup: the second profile cannot be $SRC" >&2; exit 1; }
 
 # 1. Check everything first, so a refusal leaves nothing half done.
 problems=()
@@ -89,7 +97,7 @@ fi
 # 2. Apply.
 changes=()
 if [ ! -d "$P" ]; then
-  mkdir -p -- "$P"; chmod 700 -- "$P"; changes+=("created $P")
+  mkdir -p -- "$P"; chmod 700 "$P"; changes+=("created $P")
 fi
 for f in "${SHARED[@]}"; do
   if [ ! -e "$SRC/$f" ]; then
@@ -101,14 +109,14 @@ for f in "${SHARED[@]}"; do
 done
 if [ ! -d "$SKILL_DST" ]; then
   mkdir -p -- "$SRC/skills"; cp -R -- "$SKILL_SRC" "$SKILL_DST"; changes+=("installed the skill in $SKILL_DST")
-elif [ "$(realpath -m -- "$SKILL_SRC")" != "$(realpath -m -- "$SKILL_DST")" ] && ! diff -qr -- "$SKILL_SRC" "$SKILL_DST" >/dev/null; then
+elif [ "$(abspath "$SKILL_SRC")" != "$(abspath "$SKILL_DST")" ] && ! diff -qr -- "$SKILL_SRC" "$SKILL_DST" >/dev/null; then
   cp -R -- "$SKILL_SRC/." "$SKILL_DST/"; changes+=("updated the skill in $SKILL_DST")
 fi
 # The `new` skill lets switch-login relaunch a session that was not started
 # through the wrapper (for example when the user is remote). Install it too.
 if [ -d "$NEW_SRC" ] && [ ! -e "$NEW_DST" ]; then
   cp -R -- "$NEW_SRC" "$NEW_DST"; changes+=("installed the new skill in $NEW_DST")
-elif [ -d "$NEW_SRC" ] && [ -d "$NEW_DST" ] && [ "$(realpath -m -- "$NEW_SRC")" != "$(realpath -m -- "$NEW_DST")" ] && ! diff -qr -- "$NEW_SRC" "$NEW_DST" >/dev/null; then
+elif [ -d "$NEW_SRC" ] && [ -d "$NEW_DST" ] && [ "$(abspath "$NEW_SRC")" != "$(abspath "$NEW_DST")" ] && ! diff -qr -- "$NEW_SRC" "$NEW_DST" >/dev/null; then
   cp -R -- "$NEW_SRC/." "$NEW_DST/"; changes+=("updated the new skill in $NEW_DST")
 fi
 need_export=1 need_source=1 need_name=0 reorder_source=0

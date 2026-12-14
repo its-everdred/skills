@@ -19,7 +19,7 @@ The page is hosted at https://everdred-todo.netlify.app and reads the list from 
      [--link <url>] [--due YYYY-MM-DD] --source "<host> <claude|codex> <session id>"
    ```
    - The title says what to do, not how. Reuse an existing project name (`todo.py list --all`) before inventing one.
-   - `--command` must paste as is (include the `cd`, use `~` paths). `--due` means "not before"; compute dates with `date -d tomorrow +%F`.
+   - `--command` must paste as is (include the `cd`, use `~` paths). `--due` means "not before"; compute dates with `date -d tomorrow +%F` (macOS: `date -v+1d +%F`).
    - `--source` lets a later agent find the chat: the session id is in `~/github/skills/todo/scripts/ctx.sh` output; `scripts/log.sh <transcript>` prints that chat.
    - Never put keys, serials, keyed download links or tokens in an item (the script refuses obvious ones). Say where to find them instead.
 3. Commit and push: `git -C ~/github/todo commit -qam "todo: <title>" && git -C ~/github/todo push -q`.

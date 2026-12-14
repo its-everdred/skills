@@ -17,7 +17,15 @@
 # of starting a new session, so a client attached to it stays attached.
 # --session NAME opens the chat as a new window of that tmux session (created
 # when missing) instead of a session of its own.
+# macOS ships bash 3.2; this script needs 4.4+ (mapfile, empty arrays under set -u).
+if [ "$(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] ))" -lt 404 ]; then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [ -x "$b" ] && exec "$b" "$0" "$@"; done
+  echo "$(basename -- "$0"): needs bash 4.4 or newer (on macOS: brew install bash)" >&2; exit 1
+fi
 set -euo pipefail
+
+# GNU `realpath -m` (resolve, allowing missing parts); macOS's realpath has no -m.
+abspath() { realpath -m -- "$1" 2>/dev/null || python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 
 usage() { sed -n '6,8p' "$0" | sed 's/^# //' >&2; exit 2; }
 
@@ -27,7 +35,11 @@ perm_flags() {
   local pid=$1 i
   local -a args
   while [ "$pid" -gt 1 ]; do
-    mapfile -d '' -t args < "/proc/$pid/cmdline" 2>/dev/null || args=()
+    if [ -r "/proc/$pid/cmdline" ]; then
+      mapfile -d '' -t args < "/proc/$pid/cmdline" 2>/dev/null || args=()
+    else # macOS: no /proc; ps gives the command line split on spaces, enough for these flags
+      read -r -a args <<<"$(ps -ww -o args= -p "$pid" 2>/dev/null)" || args=()
+    fi
     if [ "${#args[@]}" -gt 0 ] && [ "$(basename -- "${args[0]}")" = claude ]; then
       for i in "${!args[@]}"; do
         case "${args[$i]}" in
@@ -38,7 +50,12 @@ perm_flags() {
       done
       return 0
     fi
-    pid=$(awk '{print $4}' "/proc/$pid/stat" 2>/dev/null || echo 1)
+    if [ -r "/proc/$pid/stat" ]; then
+      pid=$(awk '{print $4}' "/proc/$pid/stat" 2>/dev/null || echo 1)
+    else
+      pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+      pid=${pid:-1}
+    fi
   done
 }
 
@@ -75,14 +92,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$DIR" ] || usage
-DIR=$(realpath -e -- "$DIR") || { echo "no such directory" >&2; exit 1; }
+DIR=$(cd -- "$DIR" 2>/dev/null && pwd -P) || { echo "no such directory" >&2; exit 1; }
 [ -d "$DIR" ] || { echo "not a directory: $DIR" >&2; exit 1; }
-command -v tmux >/dev/null || { echo "tmux is required" >&2; exit 1; }
+TMUX_BIN=$(command -v tmux) || { echo "tmux is required" >&2; exit 1; }
 
 L2=$(login2_dir || true)
 # The calling session is on the second account when its CLAUDE_CONFIG_DIR is the second profile.
 ON_SECOND=0
-if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ -n "$L2" ] && [ "$(realpath -m -- "$CLAUDE_CONFIG_DIR")" = "$(realpath -m -- "$L2")" ]; then
+if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ -n "$L2" ] && [ "$(abspath "$CLAUDE_CONFIG_DIR")" = "$(abspath "$L2")" ]; then
   ON_SECOND=1
 fi
 case "$ACCOUNT" in
@@ -165,10 +182,25 @@ done
 # status bar; open a terminal (on that window) only when no one is attached.
 open=1
 [ -n "$PANE" ] && open=0
+[ -n "${NEW_CHAT_NO_WINDOW:-}" ] && open=0   # tests, or no window wanted
 if [ -n "$SESSION" ]; then
   if [ "$(tmux display-message -p -t "$NAME" '#{session_attached}')" = 0 ]; then tmux select-window -t "$NAME"; else open=0; fi
 fi
-if [ "$open" = 1 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+if [ "$open" = 1 ] && [ "$(uname -s)" = Darwin ]; then
+  # Only in a logged-in desktop session (Aqua), not over SSH. The first run asks
+  # to allow controlling Terminal.
+  if [ "$(launchctl managername 2>/dev/null)" = Aqua ]; then
+    # Full tmux path: Terminal's login shell may not have Homebrew on PATH.
+    osascript - "$TMUX_BIN" "$NAME" >/dev/null 2>&1 <<'OSA' || true
+on run argv
+  tell application "Terminal"
+    do script quoted form of (item 1 of argv) & " attach -t " & quoted form of (item 2 of argv)
+    activate
+  end tell
+end run
+OSA
+  fi
+elif [ "$open" = 1 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
   if command -v gnome-terminal >/dev/null; then
     gnome-terminal --title="$NAME" -- tmux attach -t "$NAME" >/dev/null 2>&1 || true
   elif command -v xdg-terminal-exec >/dev/null; then # Omarchy and other non-GNOME desktops
