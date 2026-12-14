@@ -7,13 +7,22 @@
 #   project: $CLAUDE_PROJECT_LABEL, else the repository's main checkout name
 #            (a worktree under <repo>-worktrees/ names its repo), mapped below;
 #            an unmapped name is used with its first letter in capitals.
+# macOS ships bash 3.2; this script needs 4.4+ (mapfile, empty arrays under set -u).
+if [ "$(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] ))" -lt 404 ]; then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [ -x "$b" ] && exec "$b" "$0" "$@"; done
+  echo "$(basename -- "$0"): needs bash 4.4 or newer (on macOS: brew install bash)" >&2; exit 1
+fi
 set -euo pipefail
+
+# GNU `realpath -m` (resolve, allowing missing parts); macOS's realpath has no -m.
+abspath() { realpath -m -- "$1" 2>/dev/null || python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 
 dir=${1:-$PWD}
 
 machine=${CLAUDE_MACHINE_LABEL:-}
 if [ -z "$machine" ]; then
   host=$(hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || echo host)
+  host=${host%%.*}   # macOS adds .local
   case "${host,,}" in
     orangekid) machine=PC ;;
     *nuc*) machine=NUC ;;
@@ -28,7 +37,7 @@ if [ -z "$project" ]; then
   if [ -n "$common" ] && [ "$(basename -- "$common")" = .git ]; then
     repo=$(basename -- "$(dirname -- "$common")")
   else
-    repo=$(basename -- "$(realpath -m -- "$dir")")
+    repo=$(basename -- "$(abspath "$dir")")
   fi
   case "${repo,,}" in
     aiur) project=Aiur ;;

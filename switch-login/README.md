@@ -97,6 +97,7 @@ the `new` skill, it prints the command to run by hand.
 
 ## Limits
 
-- bash or zsh.
+- bash or zsh. The scripts need bash 4.4+; on macOS install it with
+  `brew install bash` (they re-run themselves under Homebrew's bash), plus python3.
 - Two accounts only.
 - `scripts/switch.sh` stops the session through `$CLAUDE_PID`, which Claude Code sets in the session environment.

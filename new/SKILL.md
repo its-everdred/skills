@@ -38,4 +38,4 @@ Open a new Claude Code session in a directory on this machine and turn on Remote
 
 ## Requirements
 
-`tmux`, `claude` on PATH, and Linux (`/proc`). The terminal window is optional. The second account needs the `switch-login` setup (`/setup-switch-login`).
+`tmux`, `claude` on PATH, and Linux or macOS. On macOS: bash 4.4+ (`brew install bash`; the scripts re-run themselves under Homebrew's bash) and python3; the terminal window opens in Terminal.app. The terminal window is optional. The second account needs the `switch-login` setup (`/setup-switch-login`).

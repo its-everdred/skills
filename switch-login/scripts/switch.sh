@@ -16,8 +16,25 @@
 # If the session was not started through the wrapper, it is relaunched in a new
 # tmux session on the other account (with Remote Control on) instead, so this
 # also works when the user is driving the session remotely from the Claude app.
+# macOS ships bash 3.2; this script needs 4.4+ (mapfile, empty arrays under set -u).
+if [ "$(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] ))" -lt 404 ]; then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [ -x "$b" ] && exec "$b" "$0" "$@"; done
+  echo "$(basename -- "$0"): needs bash 4.4 or newer (on macOS: brew install bash)" >&2; exit 1
+fi
 set -euo pipefail
 umask 077
+
+# Run a command in a new session so it outlives this claude process. macOS has no setsid.
+detach() {
+  if command -v setsid >/dev/null; then setsid "$@"
+  else python3 -I -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"; fi
+}
+# Working directory of PID: /proc on Linux, lsof on macOS, else ours.
+proc_cwd() {
+  local d
+  d=$(readlink "/proc/$1/cwd" 2>/dev/null) || d=$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p') || d=
+  if [ -n "$d" ]; then printf '%s\n' "$d"; else pwd; fi
+}
 
 id="${CLAUDE_CODE_SESSION_ID:?not inside a Claude Code session}"
 pid="${CLAUDE_PID:?not inside a Claude Code session}"
@@ -46,7 +63,7 @@ if [ -n "$transcript" ] && command -v jq >/dev/null; then
 fi
 
 if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then other=default; else other=second; fi
-dir=$(readlink "/proc/$pid/cwd" 2>/dev/null || pwd)
+dir=$(proc_cwd "$pid")
 
 # This folder is trusted on this account (the session runs in it), so carry that
 # over: otherwise the resumed session stops at the folder-trust prompt, which a
@@ -69,7 +86,7 @@ if [ -n "${CLAUDE_SWITCH_FILE:-}" ]; then
   printf '%s\n%s\n%s\n' "$id" "$rc" "$goal" >"$CLAUDE_SWITCH_FILE"
   echo "Restarting on the other account${rc:+ with Remote Control}${goal:+, continuing the goal}..."
   # Detached and delayed so this tool call returns before claude is stopped.
-  setsid sh -c 'sleep 1; kill -TERM "$1"' _ "$pid" >/dev/null 2>&1 &
+  detach sh -c 'sleep 1; kill -TERM "$1"' _ "$pid" >/dev/null 2>&1 &
   exit 0
 fi
 
@@ -89,11 +106,11 @@ if [ -n "${TMUX_PANE:-}" ] && tmux display-message -p -t "$TMUX_PANE" '' >/dev/n
   # In tmux: resume in this same pane (respawn-pane -k stops this process first),
   # so the attached client stays attached instead of losing its pane.
   echo "Not started through the wrapper: resuming in this tmux pane on the $other account..."
-  setsid bash -c 'sleep 1; exec "$@"' \
+  detach bash -c 'sleep 1; exec "$@"' \
     _ "$launcher" --account "$other" --resume "$id" --pane "$TMUX_PANE" "$dir" -- "${flags[@]}" >"$log" 2>&1 &
   exit 0
 fi
 echo "Not started through the wrapper: resuming in a new tmux session on the $other account with Remote Control, then stopping this one..."
 # Stop this session before resuming so two processes never write the same transcript.
-setsid bash -c 'sleep 1; kill -TERM "$1"; sleep 2; shift; exec "$@"' \
+detach bash -c 'sleep 1; kill -TERM "$1"; sleep 2; shift; exec "$@"' \
   _ "$pid" "$launcher" --account "$other" --resume "$id" "$dir" -- "${flags[@]}" >"$log" 2>&1 &

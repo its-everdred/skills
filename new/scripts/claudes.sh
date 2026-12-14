@@ -11,6 +11,11 @@
 # shell, so shell functions such as claude2 work. Example:
 #   web   ~/code/web    claude --dangerously-skip-permissions
 #   docs  ~/code/docs   claude2
+# macOS ships bash 3.2; this script needs 4.4+ (mapfile, empty arrays under set -u).
+if [ "$(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] ))" -lt 404 ]; then
+  for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [ -x "$b" ] && exec "$b" "$0" "$@"; done
+  echo "$(basename -- "$0"): needs bash 4.4 or newer (on macOS: brew install bash)" >&2; exit 1
+fi
 set -euo pipefail
 
 config=${1:-${CLAUDES_CONFIG:-$HOME/.config/claudes/windows}}
