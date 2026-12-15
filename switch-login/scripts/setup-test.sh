@@ -151,22 +151,48 @@ check "wrapper does not resend the message on the next switch" \
   '! grep -qx "keep going" "$T/args-2"'
 mv "$T/bin/claude.orig" "$T/bin/claude"
 
-# switch.sh reads the goal from the transcript: only an unfinished goal (last
-# goal_status neither met nor failed) should make the resumed session continue.
-mkdir -p "$T/cfg/projects/p"
+# switch.sh opens a copy of the conversation on the other account through the
+# new skill's launcher and leaves this session running: the user must confirm
+# the new one works before the old one ends, so nothing is lost if it fails.
+mkdir -p "$HOME/.claude/skills/new/scripts" "$HOME/.claude/projects/p"
+cat > "$HOME/.claude/skills/new/scripts/new-chat.sh" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = --print-flags ] && { echo --dangerously-skip-permissions; exit 0; }
+printf '%s\n' "$@" > "$T/launch-args"
+EOF
+chmod +x "$HOME/.claude/skills/new/scripts/new-chat.sh"
+for f in "$HOME/.claude.json:acct-default" "$P/.claude.json:acct-second"; do
+  [ -f "${f%%:*}" ] || echo '{}' > "${f%%:*}"
+  jq --arg a "${f##*:}" '.oauthAccount = {accountUuid: $a, organizationUuid: "org"}' "${f%%:*}" > "$T/j" && mv "$T/j" "${f%%:*}"
+done
+tr_g="$HOME/.claude/projects/p/sess-g.jsonl"
 goal_line() { printf '{"type":"attachment","attachment":{"type":"goal_status","met":%s,"condition":"tests pass"}}\n' "$1"; }
-switch_goal() {
-  sleep 30 & local pid=$!
-  CLAUDE_CONFIG_DIR="$T/cfg" CLAUDE_CODE_SESSION_ID=sess-g CLAUDE_PID=$pid CLAUDE_SWITCH_FILE="$T/switch-goal" \
-    bash "$HERE/switch.sh" no-rc >/dev/null
-  sed -n 3p "$T/switch-goal"
+switch_run() {   # runs switch.sh as a session on the second account; prints that session's pid
+  sleep 30 >/dev/null 2>&1 & local pid=$!
+  rm -f "$T/launch-args"
+  CLAUDE_CONFIG_DIR="$P" CLAUDE_CODE_SESSION_ID=sess-g CLAUDE_PID=$pid bash "$HERE/switch.sh" "$@" >/dev/null 2>&1
+  echo "$pid"
 }
-goal_line false > "$T/cfg/projects/p/sess-g.jsonl"
-check "switch asks to continue an active goal" '[ -n "$(switch_goal)" ]'
-{ goal_line false; goal_line true; } > "$T/cfg/projects/p/sess-g.jsonl"
-check "switch does not continue a met goal" '[ -z "$(switch_goal)" ]'
-printf '{"type":"user","message":"goal_status"}\n' > "$T/cfg/projects/p/sess-g.jsonl"
-check "switch ignores goal_status text that is not a goal record" '[ -z "$(switch_goal)" ]'
+goal_line false > "$tr_g"
+old=$(switch_run); sleep 1.5
+check "switch leaves the old session running" 'kill -0 "$old" 2>/dev/null'
+check "switch opens a fork on the other account" \
+  'grep -qx -- --fork-session "$T/launch-args" && [ "$(sed -n 2p "$T/launch-args")" = default ]'
+check "switch keeps permission flags" 'grep -qx -- --dangerously-skip-permissions "$T/launch-args"'
+check "switch gives the conversation back to this account" \
+  '[ "$(grep -F session-owner "$tr_g" | tail -n1 | jq -r .accountUuid)" = acct-second ]'
+check "switch asks to continue an active goal" 'grep -q "active goal" "$T/launch-args"'
+kill "$old" 2>/dev/null || true
+{ goal_line false; goal_line true; } > "$tr_g"
+old=$(switch_run); kill "$old" 2>/dev/null || true
+check "switch does not continue a met goal" '! grep -q "active goal" "$T/launch-args"'
+printf '{"type":"user","message":"goal_status"}\n' > "$tr_g"
+old=$(switch_run no-rc); kill "$old" 2>/dev/null || true
+check "switch ignores goal_status text that is not a goal record" '! grep -q "active goal" "$T/launch-args"'
+check "no-rc turns Remote Control off" 'grep -qx -- --no-rc "$T/launch-args"'
+old=$(switch_run --close-old); sleep 1.5
+check "--close-old stops the old session" '! kill -0 "$old" 2>/dev/null'
+check "--close-old opens nothing" '[ ! -e "$T/launch-args" ]'
 
 # The optional named command is intentionally equivalent to claude2. It gives
 # each machine a memorable command without introducing a third profile.
@@ -176,13 +202,14 @@ check "named command forwards arguments" '[ "$(sed -n 2p "$T/args")" = --version
 
 # CLAUDE_PID is normally supplied by Claude Code, but it still crosses a shell
 # boundary. Reject non-numeric values before building a delayed process signal.
-if CLAUDE_CODE_SESSION_ID=sess-1 CLAUDE_PID='2;touch bad' CLAUDE_SWITCH_FILE="$T/switch" \
+rm -f "$T/launch-args"
+if CLAUDE_CODE_SESSION_ID=sess-1 CLAUDE_PID='2;touch bad' \
   bash "$HERE/switch.sh" >/dev/null 2>&1; then
   fail "switch rejects a non-numeric Claude PID"
 else
   ok "switch rejects a non-numeric Claude PID"
 fi
-check "invalid PID does not create a switch request" '[ ! -e "$T/switch" ]'
+check "invalid PID opens no session" '[ ! -e "$T/launch-args" ]'
 
 # The new-chat launcher must select the second wrapper and preserve Remote
 # Control without needing a real tmux server in CI.

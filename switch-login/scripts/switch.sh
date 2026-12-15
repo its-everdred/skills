@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Restart this session on the other Claude account. A running session cannot
-# change account alone (all sessions of a profile share one credentials file),
-# so this asks the `claude` shell wrapper (claude-login.sh) to resume it under
-# the other profile, then stops the current process.
+# Open this conversation on the other Claude account, leaving this session open.
+# A running session cannot change account alone (all sessions of a profile share
+# one credentials file), so this starts a copy of the conversation
+# (--resume --fork-session, with a new session id) in a new tmux session on the
+# other account, through the `new` skill's launcher, and prints its name and
+# Remote Control link. This session keeps running until the user has confirmed
+# the new one works; then `switch.sh --close-old` stops it.
 #
-# Usage: switch.sh [rc|no-rc]
-#   The resumed session starts with Remote Control on when this session has it
-#   on (CLAUDE_CODE_BRIDGE_SESSION_ID is set), or when "rc" is passed. "no-rc"
-#   turns that off.
+# Usage: switch.sh [rc|no-rc] | switch.sh --close-old
+#   The new session starts with Remote Control on ("rc", the default), so the
+#   user can check it from the Claude app; "no-rc" turns that off.
+#   --close-old stops this session. Run it only after the user confirmed the new
+#   session works and asked for this one to end.
 #
 # Claude Code restores an unfinished /goal from the transcript on resume, but
-# the resumed session then waits for input. When a goal is active, the resumed
+# the resumed session then waits for input. When a goal is active, the new
 # session is started with a message so it keeps working toward the goal.
-#
-# If the session was not started through the wrapper, it is relaunched in a new
-# tmux session on the other account (with Remote Control on) instead, so this
-# also works when the user is driving the session remotely from the Claude app.
 # macOS ships bash 3.2; this script needs 4.4+ (mapfile, empty arrays under set -u).
 if [ "$(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] ))" -lt 404 ]; then
   for b in /opt/homebrew/bin/bash /usr/local/bin/bash; do [ -x "$b" ] && exec "$b" "$0" "$@"; done
@@ -40,15 +40,17 @@ id="${CLAUDE_CODE_SESSION_ID:?not inside a Claude Code session}"
 pid="${CLAUDE_PID:?not inside a Claude Code session}"
 case "$pid" in ''|*[!0-9]*) echo "switch-login: invalid CLAUDE_PID" >&2; exit 1 ;; esac
 [ "$pid" -gt 1 ] || { echo "switch-login: invalid CLAUDE_PID" >&2; exit 1; }
-runtime=${XDG_RUNTIME_DIR:-/tmp}
-[ -d "$runtime" ] && [ -w "$runtime" ] || runtime=/tmp
 
-rc=
+rc=()
 case "${1:-}" in
-  rc) rc=rc ;;
-  no-rc) rc= ;;
-  "") [ -n "${CLAUDE_CODE_BRIDGE_SESSION_ID:-}" ] && rc=rc ;;
-  *) echo "usage: switch.sh [rc|no-rc]" >&2; exit 2 ;;
+  ""|rc) ;;
+  no-rc) rc=(--no-rc) ;;
+  --close-old)
+    echo "Closing this session; the conversation goes on in the new one."
+    # Detached and delayed so this tool call returns before claude is stopped.
+    detach sh -c 'sleep 1; kill -TERM "$1"' _ "$pid" >/dev/null 2>&1 &
+    exit 0 ;;
+  *) echo "usage: switch.sh [rc|no-rc] | switch.sh --close-old" >&2; exit 2 ;;
 esac
 
 # The goal is active when the last goal_status record is neither met nor failed.
@@ -59,10 +61,10 @@ if [ -n "$transcript" ] && command -v jq >/dev/null; then
     | jq -c 'select(.type == "attachment" and .attachment.type == "goal_status") | .attachment' 2>/dev/null \
     | tail -n1 || true)
   [ -n "$last" ] && [ "$(jq -r '(.met or .failed) | not' <<<"$last")" = true ] &&
-    goal="Resumed on the other account by /switch-login. Continue working toward the active goal."
+    goal=1
 fi
 
-if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then other=default; else other=second; fi
+if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then this=second other=default; else this=default other=second; fi
 dir=$(proc_cwd "$pid")
 
 # This folder is trusted on this account (the session runs in it), so carry that
@@ -82,35 +84,26 @@ if [ -f "$cfg" ] && command -v node >/dev/null; then
   ' "$cfg" "$dir" || echo "switch-login: could not mark $dir trusted on the $other account" >&2
 fi
 
-if [ -n "${CLAUDE_SWITCH_FILE:-}" ]; then
-  printf '%s\n%s\n%s\n' "$id" "$rc" "$goal" >"$CLAUDE_SWITCH_FILE"
-  echo "Restarting on the other account${rc:+ with Remote Control}${goal:+, continuing the goal}..."
-  # Detached and delayed so this tool call returns before claude is stopped.
-  detach sh -c 'sleep 1; kill -TERM "$1"' _ "$pid" >/dev/null 2>&1 &
-  exit 0
-fi
+claim="$(dirname -- "${BASH_SOURCE[0]}")/claim-owner.sh"
+new=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen | tr 'A-Z' 'a-z')
+msg="Opened on the $other account by /switch-login, as a copy of the conversation; the old session stays open until the user confirms this one works. Reply with one short line saying you are ready.${goal:+ Then continue working toward the active goal.}"
 
-# Not under the wrapper: relaunch in tmux on the other account.
 launcher="$HOME/.claude/skills/new/scripts/new-chat.sh"
 if ! command -v tmux >/dev/null || [ ! -x "$launcher" ]; then
   if [ "$other" = default ]; then cmd=claude; else cmd=claude2; fi
-  echo "This session was not started through the wrapper. Exit and run: $cmd --resume $id"
+  echo "No tmux or new skill here. In another terminal run:"
+  echo "  $claim $id $other && $cmd --resume $id --fork-session"
   exit 0
 fi
-# Read this session's permission flags now, before the process is gone.
 mapfile -t flags < <("$launcher" --print-flags "$pid")
-[ -n "$goal" ] && flags+=("$goal")
-log_id=$(printf '%s' "$id" | tr -c 'A-Za-z0-9_-' '_')
-log="$runtime/claude-switch-$log_id.log"
-if [ -n "${TMUX_PANE:-}" ] && tmux display-message -p -t "$TMUX_PANE" '' >/dev/null 2>&1; then
-  # In tmux: resume in this same pane (respawn-pane -k stops this process first),
-  # so the attached client stays attached instead of losing its pane.
-  echo "Not started through the wrapper: resuming in this tmux pane on the $other account..."
-  detach bash -c 'sleep 1; exec "$@"' \
-    _ "$launcher" --account "$other" --resume "$id" --pane "$TMUX_PANE" "$dir" -- "${flags[@]}" >"$log" 2>&1 &
-  exit 0
-fi
-echo "Not started through the wrapper: resuming in a new tmux session on the $other account with Remote Control, then stopping this one..."
-# Stop this session before resuming so two processes never write the same transcript.
-detach bash -c 'sleep 1; kill -TERM "$1"; sleep 2; shift; exec "$@"' \
-  _ "$pid" "$launcher" --account "$other" --resume "$id" "$dir" -- "${flags[@]}" >"$log" 2>&1 &
+flags+=(--fork-session --session-id "$new" "$msg")
+# Claude Code refuses to resume a conversation another account owns: hand it to
+# the other account for the resume, then give it back, so this session keeps
+# working. The copy has its own id, owned by the other account.
+"$claim" "$id" "$other" || echo "switch-login: could not hand the conversation to the $other account" >&2
+st=0
+"$launcher" --account "$other" --resume "$id" "${rc[@]}" "$dir" -- "${flags[@]}" || st=$?
+"$claim" "$id" "$this" || echo "switch-login: could not give the conversation back to the $this account" >&2
+"$claim" "$new" "$other" 2>/dev/null || true
+echo "session id: $new"
+exit "$st"
