@@ -5,10 +5,11 @@ Run two Claude Code accounts on one machine and move a live session between them
 - `claude` runs the default account (`~/.claude`).
 - `claude2` runs a second account from its own profile directory.
 - An optional machine-local name exposes the same profile as `claude-<name>`.
-- `/switch-login` restarts the current session in the same pane on the other
-  account, with the conversation resumed. Other panes are not affected. An
-  unfinished `/goal` comes along too, and the resumed session keeps working on
-  it without waiting for input (needs `jq`).
+- `/switch-login` opens a copy of the current conversation in a new tmux
+  session on the other account, with Remote Control on, and keeps the current
+  session open until you confirm the new one works; only then, if you want,
+  does the old one close. An unfinished `/goal` comes along too, and the new
+  session keeps working on it without waiting for input (needs `jq`).
 
 Both profiles share settings, skills, plugins, project memory and transcripts.
 Each keeps its own credentials. Shell: bash or zsh.
@@ -71,29 +72,23 @@ source "$HOME/.claude/skills/switch-login/claude-login.sh"
   zsh, "function" in bash). If `CLAUDE_LOGIN2_NAME` is set, so does
   `type claude-<name>`.
 - `claude2`, then `/status`, shows the second account.
-- In a `claude` session, send one message and run `/switch-login`. The pane
-  prints `switch-login: resuming on the second account` and the conversation
-  continues.
+- In a `claude` session, send one message and run `/switch-login`. It prints
+  the new session's name and Remote Control link; the new session answers on
+  the second account, and the old one asks you to confirm before closing.
 
 ## How it works
 
 A running session cannot change account by itself: every session of a profile
-reads the same credentials file. So `scripts/switch.sh` writes the session id
-to the file named in `$CLAUDE_SWITCH_FILE` and stops the current `claude`
-process. The `claude` shell function (`claude-login.sh`) sees that file and
-starts `claude --resume <id>` under the other profile, with the flags the
-session was started with.
-
-The resumed session starts with `--remote-control` when the old one had Remote
-Control on (`$CLAUDE_CODE_BRIDGE_SESSION_ID` is set), or when you run
-`/switch-login rc`. That way, if you are driving the session from the Claude app,
-it shows up there again after the switch.
-
-A session that was started before the wrapper was loaded has no
-`$CLAUDE_SWITCH_FILE`. The script then resumes it in a new tmux session on the
-other account, with Remote Control on, through the `new` skill's launcher, and
-stops the old process. This works with no one at the machine. Without tmux or
-the `new` skill, it prints the command to run by hand.
+reads the same credentials file. So `scripts/switch.sh` starts
+`claude --resume <id> --fork-session` under the other profile in a new tmux
+session, through the `new` skill's launcher, with the flags the session was
+started with and Remote Control on (`/switch-login no-rc` turns it off). The
+fork has its own session id, so the two sessions never write the same
+transcript. Claude Code refuses to resume a conversation another account owns,
+so `scripts/claim-owner.sh` hands it to the other account for the resume and
+then back. The old session stays open; `switch.sh --close-old` stops it once
+you have confirmed the new one works. Without tmux or the `new` skill, it
+prints the command to run by hand.
 
 ## Limits
 

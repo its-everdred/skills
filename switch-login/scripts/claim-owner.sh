@@ -7,7 +7,8 @@
 # to resume lets the resume go through.
 #
 # Usage: claim-owner.sh SESSION_ID default|second
-# Run it only after the session's previous process has stopped.
+# Claude writes its own record as a session exits, so a claim made while a
+# session on another account still runs holds only until that session ends.
 set -euo pipefail
 id=${1:?session id}
 case "${2:-}" in
