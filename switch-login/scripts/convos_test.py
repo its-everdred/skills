@@ -61,8 +61,18 @@ class Convos(unittest.TestCase):
     def test_the_first_message_names_the_goal_and_what_to_restart(self):
         step = {'name': 'NUC - GM', 'to': 'second', 'source': chat('default', 'a', '2', goal='ship it', listens=True), 'target': None,
                 'artifacts': [{'name': 'Design', 'mode': 'files', 'default': 'D', 'second': 'S'}, {'name': 'Held', 'mode': 'files', 'default': 'D', 'second': 'S', 'hold': 'public'}]}
-        text = convos.opening(step, 'n1', []); self.assertNotIn('\n', text)
-        for part in ('ship it', 'Khala', 'n1', 'Design'): self.assertIn(part, text)
-        self.assertNotIn('Held', text)
+        text = convos.opening(step, 'n1'); self.assertNotIn('\n', text)
+        for part in ('ship it', 'Khala', 'n1'): self.assertIn(part, text)
+
+    def test_artifacts_are_the_last_step_and_held_ones_are_left_out(self):
+        order, step = [], {'name': 'NUC - GM', 'to': 'second', 'source': chat('default', 'a', '2'), 'target': None,
+                           'artifacts': [{'name': 'Design', 'mode': 'files', 'default': 'D', 'second': 'S'}, {'name': 'Held', 'mode': 'files', 'default': 'D', 'second': 'S', 'hold': 'public'}]}
+        kept = convos.sync_pages, convos.say
+        try:
+            convos.sync_pages = lambda step: order.append('pages') or []; convos.say = lambda pane, text, *a, **k: order.append(text) or True
+            convos.sync_last(step, '%1')
+        finally: convos.sync_pages, convos.say = kept
+        self.assertEqual(order[0], 'pages'); self.assertIn('Design', order[1]); self.assertNotIn('Held', order[1])
+        self.assertNotIn('Design', convos.opening(step, 'n1'))
 
 if __name__ == '__main__': unittest.main()

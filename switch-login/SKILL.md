@@ -53,6 +53,7 @@ past a STOP line: only after you looked at that chat yourself.
 - **The app can keep the old name.** Seen on 2026-12-28 with Claude Code 2.1.358: `/rename` changed the name on the machine, but the Claude app still
   showed the old one after a refresh. Why is not known. Ask the user to rename the old chat in the app (hold its row); names set there do reach the machine.
   Don't turn Remote Control off and on for it: that makes a second entry with a new link and leaves the old one behind.
+- **Artifacts come last**, after the old chat is paused and the new one works, so that the last edits are in the copy.
 - **Not carried over:** background agents and shells, monitors, cron jobs and wake-ups of the old process, and MCP logins that belong to one
   login. The first message asks the copy to restart what it needs.
 
@@ -79,9 +80,9 @@ Local, never in a repo (it holds private links). Per chat, by its bare name:
   {"name": "App design",  "mode": "files", "default": "…", "second": "…", "hold": "why it must not be copied now"}]}}}
 ```
 
-- `page`: one HTML page. The script copies it during the switch, from the login left behind to the new one, over the existing artifact.
-- `files`: a canvas, or anything with several files or a database. A script can't do that safely: the new chat gets it as its
-  first task and follows "Artifacts with many files" in `artifact-sync`.
+- `page`: one HTML page. The script copies it as its last step, when the old chat is paused, from the login left behind to the new one, over the existing artifact.
+- `files`: a canvas, or anything with several files or a database. A script can't do that safely: the new chat is told to do it as the
+  script's last step, and follows "Artifacts with many files" in `artifact-sync`.
 - `hold`: skipped, and the reason shown.
 
 One artifact that both logins may edit (shared by the user) needs no copy at all; prefer that and leave it out here.
