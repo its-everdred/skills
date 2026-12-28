@@ -16,7 +16,15 @@ import argparse, json, os, re, signal, subprocess, sys, time, uuid
 from pathlib import Path
 
 HOME = Path.home()
-LOGIN2 = Path(os.environ.get('CLAUDE_LOGIN2_DIR') or HOME / '.claude-2')
+def login2():
+    """The second profile: the environment, else the line that the setup wrote to the shell's rc file, else the usual place."""
+    if os.environ.get('CLAUDE_LOGIN2_DIR'): return Path(os.environ['CLAUDE_LOGIN2_DIR'])
+    for rc in ('.bashrc', '.zshrc'):
+        try: found = re.findall(r'^export CLAUDE_LOGIN2_DIR=["\']?([^"\'\n]+)', (HOME / rc).read_text(), re.M)
+        except OSError: continue
+        if found: return Path(found[-1].strip().replace('${HOME}', str(HOME)).replace('$HOME', str(HOME))).expanduser()
+    return HOME / '.claude-2'
+LOGIN2 = login2()
 PROFILES = {'default': HOME / '.claude', 'second': LOGIN2}
 CONFIG = HOME / '.config/convos/config.json'
 LOG = HOME / '.local/state/convos/switches.jsonl'
