@@ -4,7 +4,7 @@
 # also opens a terminal window when a desktop display is available.
 #
 # Usage:
-#   new-chat.sh [--account current|default|second|other] [--resume ID] [--no-rc] [--pane PANE | --session NAME] DIR [-- FLAGS...]
+#   new-chat.sh [--account current|default|second|other] [--resume ID] [--name NAME] [--no-rc] [--pane PANE | --session NAME] DIR [-- FLAGS...]
 #   new-chat.sh --print-flags PID
 #
 # Permission flags (--dangerously-skip-permissions, --permission-mode) are
@@ -75,7 +75,7 @@ login2_dir() {
   [ -d "$HOME/.claude-2" ] && printf '%s\n' "$HOME/.claude-2"
 }
 
-ACCOUNT=current RESUME= RC=1 DIR= EXPLICIT=0 PANE= SESSION=
+ACCOUNT=current RESUME= RC=1 DIR= EXPLICIT=0 PANE= SESSION= LABEL=
 FLAGS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -85,6 +85,7 @@ while [ $# -gt 0 ]; do
     --no-rc) RC=0; shift ;;
     --pane) PANE=${2:?pane}; shift 2 ;;
     --session) SESSION=${2:?session}; shift 2 ;;
+    --name) LABEL=${2:?name}; shift 2 ;;
     --) shift; EXPLICIT=1; FLAGS=("$@"); break ;;
     -h|--help) usage ;;
     -*) echo "unknown option: $1" >&2; usage ;;
@@ -115,7 +116,7 @@ esac
 [ "$EXPLICIT" = 1 ] || mapfile -t FLAGS < <(perm_flags "$PPID")
 # Conversation name "<machine> - <project>" (for example "PC - Aiur"); a
 # resumed session gets the same name back.
-LABEL=$("$(dirname -- "$0")/convo-name.sh" "$DIR")
+[ -n "$LABEL" ] || LABEL=$("$(dirname -- "$0")/convo-name.sh" "$DIR")
 ARGS=("${FLAGS[@]}" --name "$LABEL")
 [ -n "$RESUME" ] && ARGS+=(--resume "$RESUME")
 [ "$RC" = 1 ] && ARGS+=(--remote-control "$LABEL")

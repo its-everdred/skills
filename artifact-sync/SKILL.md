@@ -12,7 +12,7 @@ Artifacts belong to one Claude login. This skill copies one from any login to an
 - **Never delete an artifact**, on either account. Tell the user to delete artifacts themselves.
 - **Never guess accounts.** An account is `default` or the config dir of a Claude login (for example `~/.claude2`). If you cannot map a name to one of those, ask.
 - **Bridge only the sides that need it.** If this session has an Artifact tool and one side is its own login, use that tool for that side.
-- **Only the main page is copied.** Files beside `index.html` (images, CSV, scripts) are not.
+- **The script copies only the main page.** For a canvas or anything with files beside `index.html`, use "Artifacts with many files" below.
 - **Copy to a new artifact by default.** Use `--update` only when the user names an existing destination artifact.
 - **Do not retry a write after a timeout** until a list on the destination account shows whether it already exists.
 - Requires the `artifact-bridge` skill. Do not edit global config or permission settings.
@@ -43,6 +43,23 @@ Check whether this session has a working Artifact tool and which login it runs o
 | Is another login | `artifact-sync.sh read --account A` | `artifact-sync.sh write --account B` |
 
 If both sides are other logins, or the session has no Artifact tool, run `copy`. With `--update`, read the destination first, then publish over it.
+
+### Artifacts with many files (design canvases, pages with data)
+Worked out on 2026-12-28 with two design canvases. Everything is compared by checksum on disk; page texts stay out of the conversation.
+
+1. **Find out which copy is newer, file by file.** `list_files` on both sides gives path, size and sha256. Save both lists and compare them with a script: same, different,
+   only here, only there. A date alone says little, and a repository export can be newer than both canvases. If each side has something new,
+   stop and show the user; never overwrite one with the other.
+2. **Look for an editor.** If one login may edit both artifacts (the user shared one with it), do all the work from that login and skip the bridge.
+3. **Get the files onto disk** with `read_file` and `paths` (saved as files). If `paths` is refused because others wrote in the artifact, first search local exports for files with
+   the wanted sha256. Never read large boards into the conversation: a 200 KB page costs more than the whole job.
+4. **Uploaded pictures have other ids in each artifact** (`/_blob/<id>`). Files of the same size but another checksum usually differ only in these ids. Build the map from one short line that names
+   them on both sides, replace, and prove it: the rebuilt file must have the wanted sha256.
+5. **Send only what differs**, with `publish_files` in patch mode (or `edit_version` for a line or two), based on the live version. Keep the other artifact's own title.
+   Layout files (`canvas.json`) go last. Files that only the target has stay.
+6. **Data** (`db`) is not in the files. Copy it only when the user asks; answers people gave on one page don't belong on the other.
+7. **Who can open the target?** Before you send newer content to an artifact that is public or shared more widely than the source, ask.
+8. **A repository copy** gets the same files by pull request. A public repo never gets pages with names, private projects or status lists.
 
 ### 3. Report
 Give the resulting URL and one line: what was copied, from which account to which. On exit 1 report the exact stderr. "failed to start helper" means that account has no Artifact-capable login or its directory is untrusted: see artifact-bridge. "Login reached its time limit" means that account needs `/login` again: ask the user.
