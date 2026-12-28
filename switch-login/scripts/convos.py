@@ -172,9 +172,9 @@ def wait_free(pane, seconds):
         if calm >= 3: return True
         time.sleep(1)
     return False
-def say(pane, text, seconds=120):
-    """Type one line into a chat, send it, and see that it left the input box."""
-    if not wait_free(pane, seconds): return False
+def say(pane, text, seconds=120, queue=False):
+    """Type one line into a chat, send it, and see that it left the input box. queue: a working chat gets it during its turn."""
+    if not wait_free(pane, seconds) and not (queue and screen(pane) in ('idle', 'busy')): return False
     buffer = f'convos-{os.getpid()}'
     subprocess.run(['tmux', 'load-buffer', '-b', buffer, '-'], input=text, text=True, check=True)
     run('tmux', 'paste-buffer', '-d', '-p', '-b', buffer, '-t', pane)
@@ -194,15 +194,12 @@ def pause(chat, to):
     if chat['goal'] and say(pane, '/goal clear'): done.append('goal cleared')
     if say(pane, f"/rename {label(chat['name'], 'stopped')}"): done.append('renamed here (the app may keep the old name)')
     return done
-def opening(step, new, synced):
+def opening(step, new):
     a, b = step['source'], step['target']
     parts = [f"You are now the active copy of \"{label(step['name'])}\", on the {step['to']} login, with the whole conversation. The copy on the {a['login']} login is paused; an instruction to pause above was meant for it, not for you."]
     if a['listens']: parts.append(f"Khala: this chat is the same Khala agent as before, because it runs in the same folder (Khala 0.4.23 or newer). Call its status tool; if it isn't connected, call join with no link, then start the watch as a background Monitor for session {new}. Only ask for an invite if that fails twice.")
     parts.append('Restart the other monitors, schedules and background jobs this conversation relies on; those of the old process are not here. Check before you repeat anything that may have finished.')
     if b: parts.append(f"An older chat of this name on this login ended here; its transcript is {transcript(b['session'])}" + (f", last prompt {b['last_prompt_at'][:16]}: look at its end once for anything missing here." if (b['last_prompt_at'] or '') > (a['last_prompt_at'] or '') else '.'))
-    todo = [x for x in step['artifacts'] if not x.get('hold') and x.get('mode', 'page') == 'files']
-    if todo: parts.append('Bring these artifacts up to date on this login with the artifact-sync skill, many-file section: ' + '; '.join(f"{x['name']} (default {x['default']}, second {x['second']})" for x in todo) + '.')
-    if synced: parts.append('Artifacts already copied: ' + ', '.join(synced) + '.')
     parts.append(f"The goal stays the same; go on with it: {a['goal'][:1500]}" if a['goal'] else 'There is no active goal.')
     parts.append('First reply with one short line that you are ready and what is running.')
     return ' '.join(parts)
@@ -228,6 +225,15 @@ def sync_pages(step):
         if out.returncode: print(f"  artifact {x['name']} NOT copied: {out.stderr.strip()[-200:]}")
         else: done.append(x['name'])
     return done
+def sync_last(step, pane):
+    """The last step, when the old chat has stopped changing its artifacts: pages here, artifacts with many files by the new chat."""
+    done = sync_pages(step)
+    if done: print('  artifacts copied:', ', '.join(done))
+    todo = [x for x in step['artifacts'] if not x.get('hold') and x.get('mode', 'page') == 'files']
+    if not todo: return
+    text = ('Last step of the switch: the old chat is paused, so its artifacts are final. Bring these up to date on this login now, before other work, with the artifact-sync skill, '
+            'section "Artifacts with many files": ' + '; '.join(f"{x['name']} (default {x['default']}, second {x['second']})" for x in todo) + '. Say which were copied and which were already the same.')
+    print('  artifacts for the new chat:', ', '.join(x['name'] for x in todo), '(told)' if say(pane, text, 300, queue=True) else '(NOT told, send it by hand)')
 def trust(cwd, login):
     file = (HOME / '.claude.json') if login == 'default' else LOGIN2 / '.claude.json'
     data = json.loads(file.read_text()); project = data.setdefault('projects', {}).setdefault(cwd, {})
@@ -237,7 +243,6 @@ def trust(cwd, login):
 def switch(step, args):
     a, b, to, new = step['source'], step['target'], step['to'], str(uuid.uuid4())
     launcher = SKILLS / 'new/scripts/new-chat.sh'
-    synced = [] if args.no_artifacts else sync_pages(step)
     trust(a['cwd'], to)
     flags = run(str(launcher), '--print-flags', str(a['pid'])).stdout.split('\n')[:-1]
     command = [str(launcher), '--account', to, '--resume', a['session'], '--name', label(step['name'])]
@@ -257,7 +262,8 @@ def switch(step, args):
     def finish():
         did = pause(a, to)
         print('  old chat:', ', '.join(did) if 'told to pause' in did else 'NOT paused, do it by hand' + (f" ({', '.join(did)})" if did else ''), flush=True)
-        print('  new chat:', start(fresh['pane'], new, opening(step, new, synced), a['goal']), flush=True)
+        print('  new chat:', start(fresh['pane'], new, opening(step, new), a['goal']), flush=True)
+        if not args.no_artifacts: sync_last(step, fresh['pane'])
         print(f"  link: {next((c['link'] for c in chats() if c['session'] == new), None)}\n  done {step['name']}", flush=True)
     if not step['self']: finish(); return True
     # A chat can't answer while its own tool call runs: the rest goes on by itself once this turn has ended.
