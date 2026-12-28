@@ -50,6 +50,9 @@ past a STOP line: only after you looked at that chat yourself.
   no link brings its channels back. The old chat's Khala processes are ended first; otherwise both claim it. With an older
   version (`claude plugin list`) update it: `claude plugin update khala@khala`. Two active chats in one folder fight over one agent.
 - **Names say the state.** Stop sign 🛑: paused. While active: 🎛️ NUC, 🖥️ PC, ☁️ cloud, or the chat's own emoji from the settings.
+- **The app can keep the old name.** Seen on 2026-12-28 with Claude Code 2.1.358: `/rename` changed the name on the machine, but the Claude app still
+  showed the old one after a refresh. Why is not known. Ask the user to rename the old chat in the app (hold its row); names set there do reach the machine.
+  Don't turn Remote Control off and on for it: that makes a second entry with a new link and leaves the old one behind.
 - **Not carried over:** background agents and shells, monitors, cron jobs and wake-ups of the old process, and MCP logins that belong to one
   login. The first message asks the copy to restart what it needs.
 
