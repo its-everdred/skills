@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Print the Claude conversation name for DIR (default: the current directory):
-# "<machine> - <project>", for example "PC - Aiur" or "NUC - GM".
+# "<emoji> <machine> - <project>", for example "🖥️ PC - Aiur" or "🎛️ NUC - GM".
+# The emoji says the chat is active there; switch-login puts 🛑 on a paused one.
 #
 #   machine: $CLAUDE_MACHINE_LABEL, else PC on orangekid, NUC on a host whose
 #            name contains "nuc", else the host name in capitals.
@@ -48,4 +49,5 @@ if [ -z "$project" ]; then
   esac
 fi
 
-printf '%s - %s\n' "$machine" "$project"
+case "$machine" in NUC) mark='🎛️ ' ;; PC) mark='🖥️ ' ;; *) mark= ;; esac
+printf '%s%s - %s\n' "$mark" "$machine" "$project"

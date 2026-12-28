@@ -1,47 +1,100 @@
 ---
 name: switch-login
-description: Move this Claude Code session to the other Claude account, leaving other sessions alone. Use when the user runs /switch-login, or when the user has asked you to switch logins (now, or once a condition such as a usage threshold is met). You can run it yourself; you do not need the user to type the command.
+description: Move Claude Code chats to the other Claude login on this machine: this one, several by name, or all. The new chat continues the newest conversation with the same goal, listeners and name; the old one stays open, paused and marked with a stop sign. Use for /switch-login, "switch logins", "move this chat (or these chats, all chats) to my other account", "which chats run on which login", or a condition the user set earlier ("at 96 % usage"). You can run it yourself; the user need not type the command. Cloud chats move with a handoff instead (see below).
 ---
 
 # Switch login
 
-Agents can and should run this themselves when the user asked for a switch (directly or at a condition like "at 98% usage"). Don't tell the user to type /switch-login: invoke this skill. Write any handoff the user asked for before switching.
+`scripts/convos.py` does the work. You read its overview, decide, handle what it refuses, and check the result.
 
-1. Run:
+```bash
+S=~/.claude/skills/switch-login/scripts/convos.py
+$S status                              # every running chat on both logins
+$S plan   NAME... | --all | --self     # what would happen; changes nothing; exit 1 if something stops it
+$S switch NAME... | --all | --self     # do it
+```
 
-   ```
-   bash ~/.claude/skills/switch-login/scripts/switch.sh [no-rc]
-   ```
+`--to default|second` picks the login (without it: the one this chat isn't on). `--no-rc`, `--no-artifacts`. `--force` goes
+past a STOP line: only after you looked at that chat yourself.
 
-   It opens a copy of this conversation (`--resume --fork-session`, new session id)
-   in a new tmux session on the other account (`claude` = default profile; `claude2` =
-   the profile in `$CLAUDE_LOGIN2_DIR`; transcripts are shared), with Remote Control
-   on unless you pass `no-rc`, and prints its `name:`, `remote:` link and `attach:`
-   command. This session stays open: nothing is closed or killed. An unfinished
-   `/goal` comes along, and the new session is told to keep working toward it, so
-   do no further work here. If it prints a command instead (no tmux or no `new`
-   skill), show that command in a code block for the user to run in another terminal.
+## Steps
 
-2. Confirm with the user before anything ends. Show the new session's name and
-   Remote Control link (or the `attach:` command with `no-rc`), and ask whether they
-   can see it and it answered. Use AskUserQuestion with the options "Works, close
-   this chat", "Works, keep this chat open" and "Doesn't work"; in a headless
-   session ask the same as a plain question and end your turn.
+1. **`status`, then `plan`** for what the user named. Tell them in one line per chat what moves. If they already said to
+   switch, don't ask again.
+2. **Solve every STOP line** (table below). Never use `--force` to get rid of a line you don't understand.
+3. **Before moving your own chat** (`--self`, or `--all`, which moves it last): push or commit what is unfinished, end or
+   hand over your background agents (they end with you; the copy only knows what is written down), write open work
+   where the copy finds it (`/handoff` for a long job), then run `switch` and **end your turn at once**. The rest
+   runs by itself when your turn is over: this chat is paused and the new one gets its first message.
+4. **Check each line the script prints.** Only `new chat: answered and working` counts. `NOT WORKING` means the first
+   message got no answer: look at that pane (`tmux capture-pane -p -t PANE`), solve what blocks it, type `go on`.
+5. Give the user the link of each new chat.
 
-3. Only on "Works, close this chat":
+## How it is meant to work (context for agents)
 
-   ```
-   bash ~/.claude/skills/switch-login/scripts/switch.sh --close-old
-   ```
+- **Two logins, one machine, shared files.** `default` is `~/.claude`, `second` is `$CLAUDE_LOGIN2_DIR` (usually `~/.claude-2`).
+  Skills, plugins, settings, project memory and transcripts are the same files for both; credentials, running
+  sessions and claude.ai artifacts are not.
+- **The same chat exists on both logins under one name** ("NUC - GM"), mostly with different session ids, because each switch makes a
+  copy. The name without its emoji is the identity, never the session id. The newest one is on the login that works now;
+  the other is an older state. After a switch, an older chat of that name on the new login has given its tmux pane to the copy. Its
+  transcript stays, and the copy is told where it is.
+- **A copy, not a shared session.** `--resume OLD --fork-session --session-id NEW`: same history, own transcript. Two processes
+  on one session id would write into each other's history. Claude Code refuses to resume a conversation of another login, so
+  `claim-owner.sh` hands it over for the start and gives it back.
+- **The old chat is paused, not closed.** It is told to stop its jobs, its goal is cleared (`/goal clear`), it is renamed with
+  the stop sign. Don't close, archive or delete it; do that only when the user asks (`switch.sh --close-old` for your own).
+- **The new chat must be prompted.** A resumed chat waits for input and its work stands still; the earlier version of this
+  skill missed that. The script types the first message and then waits for an answer in the transcript.
+- **Khala** (0.4.23 or newer) ties an agent to its folder, not to its session, so the copy is the same agent and `join` with
+  no link brings its channels back. The old chat's Khala processes are ended first; otherwise both claim it. With an older
+  version (`claude plugin list`) update it: `claude plugin update khala@khala`. Two active chats in one folder fight over one agent.
+- **Names say the state.** Stop sign 🛑: paused. While active: 🎛️ NUC, 🖥️ PC, ☁️ cloud, or the chat's own emoji from the settings.
+- **Not carried over:** background agents and shells, monitors, cron jobs and wake-ups of the old process, and MCP logins that belong to one
+  login. The first message asks the copy to restart what it needs.
 
-   then end your turn with one short line. On "keep open", leave this session
-   running and idle. On "Doesn't work", stay here, say what the script printed, and
-   carry on in this session; nothing was lost.
+## When the script stops
 
-The new session keeps the conversation name, or gets `<machine> - <project>` (for
-example `PC - Aiur`) from the `new` skill's `scripts/convo-name.sh`. When
-`CLAUDE_LOGIN2_NAME` is set, `claude-$CLAUDE_LOGIN2_NAME` is a named command for
-the same second profile; this machine-local variable is the source of truth for
-the account name.
+| It says | Do |
+|---|---|
+| `not free: busy` | Wait for the turn to end, or ask the user if it is long work. |
+| `not free: draft` | Someone typed something and didn't send it. Leave it; ask the user. Text in grey is only a suggestion and doesn't count. |
+| `not free: dialog` | A question or prompt is open. Read the pane. Answer it only if it is yours to answer. |
+| `N chats have this name` | Look at the last prompts in `status`; rename the outdated ones with the stop sign (`/rename 🛑 NAME`), then plan again. |
+| note: the other login's chat has a later prompt | Read the end of its transcript. If real work happened there, that chat may be the one to continue: tell the user. |
+| `not signed in` | The user has to run `claude` or `claude2` and `/login`. |
+| note: still runs Khala 0.4.x | Go on. If the new chat then reports `reinvite_needed`, the user has to send one new invite link; later switches need none. |
+| `artifact … NOT copied` | Go on; copy it later with `artifact-sync`. |
 
-Setup: run `/setup-switch-login`, or `scripts/setup.sh`. See `README.md` in this directory.
+## Settings: `~/.config/convos/config.json`
+
+Local, never in a repo (it holds private links). Per chat, by its bare name:
+
+```json
+{"convos": {"NUC - GM": {"emoji": "🎛️", "artifacts": [
+  {"name": "Status page", "mode": "page",  "default": "https://claude.ai/artifact/…", "second": "https://claude.ai/artifact/…"},
+  {"name": "App design",  "mode": "files", "default": "…", "second": "…", "hold": "why it must not be copied now"}]}}}
+```
+
+- `page`: one HTML page. The script copies it during the switch, from the login left behind to the new one, over the existing artifact.
+- `files`: a canvas, or anything with several files or a database. A script can't do that safely: the new chat gets it as its
+  first task and follows "Artifacts with many files" in `artifact-sync`.
+- `hold`: skipped, and the reason shown.
+
+One artifact that both logins may edit (shared by the user) needs no copy at all; prefer that and leave it out here.
+
+## Cloud chats, and chats on another machine
+
+- **Another machine** (a PC next to a NUC): the script only sees its own machine. Run it there (over SSH, or ask that chat to run it).
+- **Cloud chats** have no transcript on disk, so they move with a document:
+  1. Message the cloud chat (`SendMessage`): "Run /handoff, answer with the whole document, then pause: stop your
+     schedules and take no new work." Read the answer with `list_events` of the `claude-code-remote` tools. Don't let it push the
+     document to a public repo.
+  2. Save it to `~/.local/state/convos/handoffs/<name>.md`, read it, and take out anything the new chat must not get.
+  3. From the checkout of its repo, on the new login: `claude2 --cloud "$(cat FILE)"` (or `claude --cloud …`). Name it ☁️ plus the old name.
+  4. When it has answered, rename the old one with the stop sign. This path has not been run end to end yet: check each step.
+
+## Changing this skill
+
+Source: `its-everdred/skills`. `python3 switch-login/scripts/convos_test.py` tests the reading and planning, `setup-test.sh` the setup.
+Try a change on a quiet chat before you switch busy ones. Set-up: `/setup-switch-login`; more in `README.md`.
