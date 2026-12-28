@@ -192,7 +192,7 @@ def pause(chat, to):
             try: os.kill(pid, signal.SIGTERM)
             except OSError: pass
     if chat['goal'] and say(pane, '/goal clear'): done.append('goal cleared')
-    if say(pane, f"/rename {label(chat['name'], 'stopped')}"): done.append('renamed')
+    if say(pane, f"/rename {label(chat['name'], 'stopped')}"): done.append('renamed here (the app may keep the old name)')
     return done
 def opening(step, new, synced):
     a, b = step['source'], step['target']
