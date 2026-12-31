@@ -17,6 +17,7 @@ class Convos(unittest.TestCase):
         self.home = tempfile.TemporaryDirectory(); root = Path(self.home.name)
         convos.PROFILES = {'default': root / 'a', 'second': root / 'b'}
         for p in convos.PROFILES.values(): p.mkdir(); (p / '.credentials.json').write_text('{}')
+        convos.signed_in = lambda login: True
         convos.CONFIG = root / 'config.json'; os.environ.pop('CLAUDE_CODE_SESSION_ID', None)
     def tearDown(self): self.home.cleanup()
 
@@ -36,12 +37,42 @@ class Convos(unittest.TestCase):
 
     def test_nothing_is_typed_into_a_chat_that_is_not_free(self):
         for state in ('busy', 'draft', 'dialog', 'gone', 'no tmux'):
-            [step] = plan([chat('default', 'a', '1', state=state)], 'NUC - GM'); self.assertTrue(step['stop'], state)
+            [step] = plan([chat('default', 'a', '1', state=state)], 'NUC - GM'); self.assertEqual(bool(step['stop']), state != 'busy', state)
             [step] = plan([chat('default', 'a', '1'), chat('second', 'b', '0', state=state)], 'NUC - GM'); self.assertTrue(step['stop'], state)
 
     def test_all_leaves_paused_and_unnamed_chats_alone(self):
         rows = [chat('default', 'a', '1'), chat('default', 'b', '1', name='NUC - Old', stopped=True), chat('default', 'c', '1', name='some task', named=False)]
         self.assertEqual([s['name'] for s in plan(rows, all=True)], ['NUC - GM'])
+
+    def test_all_means_the_pinned_chats_when_there_is_a_list(self):
+        convos.CONFIG.write_text(json.dumps({'pinned': ['NUC - GM']}))
+        rows = [chat('default', 'a', '1'), chat('default', 'b', '1', name='NUC - Side job')]
+        self.assertEqual([s['name'] for s in plan(rows, all=True)], ['NUC - GM'])
+
+    def test_a_login_that_has_ended_stops_the_switch(self):
+        convos.signed_in = lambda login: False
+        [step] = plan([chat('default', 'a', '1')], 'NUC - GM'); self.assertIn('not signed in', step['stop'][0])
+
+    def test_a_chat_that_lists_its_agents_is_still_free(self):
+        kept = convos.run
+        text = '\u276f \n----\n  bypass permissions on\n\n  main\n' + '  agent\n' * 9
+        try:
+            convos.run = lambda *a, **k: SimpleNamespace(returncode=0, stdout=text); self.assertEqual(convos.screen('%1'), 'idle')
+        finally: convos.run = kept
+
+    def test_every_chat_writes_its_handoff_before_anything_is_copied(self):
+        kept, said = (convos.say, convos.wait_free, convos.LOG, convos.WAIT), []
+        convos.LOG, convos.WAIT, convos.wait_free = Path(self.home.name) / 'state/log', 1, lambda *a: True
+        def say(pane, text, *a, **k):
+            said.append(text)
+            if pane == '%1': Path(text.split('skill to ')[1].split(', end')[0]).write_text('x')
+            return True
+        convos.say = say
+        steps = [{'name': n, 'to': 'second', 'self': me, 'source': chat('default', n, '1', pane=pane)} for n, pane, me in (('A', '%1', False), ('B', '%2', False), ('Me', '%3', True))]
+        try: late = convos.wind_down(steps)
+        finally: convos.say, convos.wait_free, convos.LOG, convos.WAIT = kept
+        self.assertEqual((late, len(said)), (['B'], 2)); self.assertIn('Another login takes over', said[0])
+        text = convos.opening({**steps[0], 'target': None}, 'n1'); self.assertIn(steps[0]['handoff'], text); self.assertIn('Time has passed', text)
 
     def test_two_active_chats_of_one_name_stop_the_switch(self):
         [step] = plan([chat('default', 'a', '1'), chat('default', 'b', '2')], 'NUC - GM'); self.assertTrue(step['stop']); self.assertEqual(step['source']['session'], 'b')

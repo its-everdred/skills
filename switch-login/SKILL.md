@@ -14,6 +14,9 @@ $S plan   NAME... | --all | --self     # what would happen; changes nothing; exi
 $S switch NAME... | --all | --self     # do it
 ```
 
+`--all` moves the chats named under `"pinned"` in the settings (without that list: every named chat). It never touches cloud chats or
+background agents. If one of them has a STOP line, `--all` moves none.
+
 `--to default|second` picks the login (without it: the one this chat isn't on). `--no-rc`, `--no-artifacts`. `--force` goes
 past a STOP line: only after you looked at that chat yourself.
 
@@ -26,6 +29,8 @@ past a STOP line: only after you looked at that chat yourself.
    hand over your background agents (they end with you; the copy only knows what is written down), write open work
    where the copy finds it (`/handoff` for a long job), then run `switch` and **end your turn at once**. The rest
    runs by itself when your turn is over: this chat is paused and the new one gets its first message.
+   `switch` first asks every other chat, all at once, to finish its task, write a `/handoff` and stop, and waits up to 45 minutes for
+   that. Only then does it copy. A chat without a handoff in time isn't moved. Run it in the background and read its output.
 4. **Check each line the script prints.** Only `new chat: answered and working` counts. `NOT WORKING` means the first
    message got no answer: look at that pane (`tmux capture-pane -p -t PANE`), solve what blocks it, type `go on`.
 5. Give the user the link of each new chat.
@@ -61,12 +66,13 @@ past a STOP line: only after you looked at that chat yourself.
 
 | It says | Do |
 |---|---|
-| `not free: busy` | Wait for the turn to end, or ask the user if it is long work. |
+| `not free: busy` | Only for the chat that will be replaced: wait for its turn to end. A busy chat that moves is asked to finish first. |
+| `did not finish and write its handoff` | Look at its pane. Let it finish, then run `switch` for that name. |
 | `not free: draft` | Someone typed something and didn't send it. Leave it; ask the user. Text in grey is only a suggestion and doesn't count. |
 | `not free: dialog` | A question or prompt is open. Read the pane. Answer it only if it is yours to answer. |
 | `N chats have this name` | Look at the last prompts in `status`; rename the outdated ones with the stop sign (`/rename 🛑 NAME`), then plan again. |
 | note: the other login's chat has a later prompt | Read the end of its transcript. If real work happened there, that chat may be the one to continue: tell the user. |
-| `not signed in` | The user has to run `claude` or `claude2` and `/login`. |
+| `not signed in` | The user has to run `claude` or `claude2` and `/login`, on each machine. The script asks `claude auth status`; a credentials file alone proves nothing. |
 | note: still runs Khala 0.4.x | Go on. If the new chat then reports `reinvite_needed`, the user has to send one new invite link; later switches need none. |
 | `artifact … NOT copied` | Go on; copy it later with `artifact-sync`. |
 
@@ -75,7 +81,8 @@ past a STOP line: only after you looked at that chat yourself.
 Local, never in a repo (it holds private links). Per chat, by its bare name:
 
 ```json
-{"convos": {"NUC - GM": {"emoji": "🎛️", "artifacts": [
+{"pinned": ["NUC - GM", "NUC - Notes"],
+ "convos": {"NUC - GM": {"emoji": "🎛️", "artifacts": [
   {"name": "Status page", "mode": "page",  "default": "https://claude.ai/artifact/…", "second": "https://claude.ai/artifact/…"},
   {"name": "App design",  "mode": "files", "default": "…", "second": "…", "hold": "why it must not be copied now"}]}}}
 ```
@@ -90,6 +97,8 @@ One artifact that both logins may edit (shared by the user) needs no copy at all
 ## Cloud chats, and chats on another machine
 
 - **Another machine** (a PC next to a NUC): the script only sees its own machine. Run it there (over SSH, or ask that chat to run it).
+- **Move only the cloud chats the user pinned or named.** Cloud chats that an agent started for one ticket stay where they are; never clone them.
+  If the new login already has a cloud chat of that name, send the handoff there instead of starting another.
 - **Cloud chats** have no transcript on disk, so they move with a document:
   1. Message the cloud chat (`SendMessage`): "Run /handoff, answer with the whole document, then pause: stop your
      schedules and take no new work." Read the answer with `list_events` of the `claude-code-remote` tools. Don't let it push the
