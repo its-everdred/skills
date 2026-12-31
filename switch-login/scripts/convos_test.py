@@ -95,6 +95,11 @@ class Convos(unittest.TestCase):
         text = convos.opening(step, 'n1'); self.assertNotIn('\n', text)
         for part in ('ship it', 'Khala', 'n1'): self.assertIn(part, text)
 
+    def test_a_chat_that_has_khala_but_was_not_listening_is_told_to_rejoin(self):
+        step = {'name': 'PC', 'to': 'second', 'source': {**chat('default', 'a', '2'), 'khala': '0.4.32'}, 'target': None}
+        self.assertIn('superseded', convos.opening(step, 'n1'))
+        self.assertNotIn('Khala', convos.opening({**step, 'source': {**chat('default', 'a', '2'), 'khala': None}}, 'n1'))
+
     def test_artifacts_are_the_last_step_and_held_ones_are_left_out(self):
         order, step = [], {'name': 'NUC - GM', 'to': 'second', 'source': chat('default', 'a', '2'), 'target': None,
                            'artifacts': [{'name': 'Design', 'mode': 'files', 'default': 'D', 'second': 'S'}, {'name': 'Held', 'mode': 'files', 'default': 'D', 'second': 'S', 'hold': 'public'}]}

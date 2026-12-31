@@ -53,7 +53,8 @@ past a STOP line: only after you looked at that chat yourself.
   skill missed that. The script types the first message and then waits for an answer in the transcript.
 - **Khala** (0.4.23 or newer) ties an agent to its folder, not to its session, so the copy is the same agent and `join` with
   no link brings its channels back. The old chat's Khala processes are ended first; otherwise both claim it. With an older
-  version (`claude plugin list`) update it: `claude plugin update khala@khala`. Two active chats in one folder fight over one agent.
+  version (`claude plugin list`) update it: `claude plugin update khala@khala`. Two active chats in one folder share one agent: from 0.4.33 the
+  newer chat keeps it when the paused one restarts its server, and `join` with no link takes it back after `superseded`.
 - **Names say the state.** Stop sign 🛑: paused. While active: 🎛️ NUC, 🖥️ PC, ☁️ cloud, or the chat's own emoji from the settings.
 - **The app can keep the old name.** Seen on 2026-12-28 with Claude Code 2.1.358: `/rename` changed the name on the machine, but the Claude app still
   showed the old one after a refresh. Why is not known. Ask the user to rename the old chat in the app (hold its row); names set there do reach the machine.
