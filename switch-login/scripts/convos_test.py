@@ -74,6 +74,10 @@ class Convos(unittest.TestCase):
         self.assertEqual((late, len(said)), (['B'], 2)); self.assertIn('Another login takes over', said[0])
         text = convos.opening({**steps[0], 'target': None}, 'n1'); self.assertIn(steps[0]['handoff'], text); self.assertIn('Time has passed', text)
 
+    def test_an_old_copy_in_a_plain_terminal_is_left_alone(self):
+        step = plan([chat('default', 'new', '5'), chat('second', 'old', '3', pane=None, state='no tmux')], 'NUC - GM')[0]
+        self.assertEqual((step['stop'], step['target']), ([], None)); self.assertIn('close that window', step['note'][0])
+
     def test_two_active_chats_of_one_name_stop_the_switch(self):
         [step] = plan([chat('default', 'a', '1'), chat('default', 'b', '2')], 'NUC - GM'); self.assertTrue(step['stop']); self.assertEqual(step['source']['session'], 'b')
 
