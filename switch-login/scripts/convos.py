@@ -5,10 +5,11 @@
   convos.py plan   [NAME... | --all | --self] [--to default|second]   what a switch would do; changes nothing
   convos.py switch [NAME... | --all | --self] [--to default|second] [--no-rc] [--no-artifacts] [--force]
 
-A switch copies the newest conversation to the other login (a fork: the same history under a new session id), starts it
+First every chat that will move is asked to finish its task, write a handoff and stop. Then a switch copies the newest conversation to the other login (a fork: the same history under a new session id), starts it
 there with the same goal, listeners and name, and pauses the chat on this login. Nothing is closed, archived or deleted:
 the old chat stays open, renamed with the stop sign, without its goal. An older chat of the same name that is open on the
-other login gives its tmux pane to the newer one; its transcript stays on disk.
+other login gives its tmux pane to the newer one; its transcript stays on disk. --all means the names under "pinned" in
+the settings, or every named chat without such a list. Cloud chats and background agents are never copied.
 
 Settings: ~/.config/convos/config.json (see SKILL.md). Log: ~/.local/state/convos/switches.jsonl.
 """
@@ -33,6 +34,7 @@ STOP = '\U0001F6D1'
 MACHINES = {'NUC': '\U0001F39B\uFE0F', 'PC': '\U0001F5A5\uFE0F', 'CLOUD': '\u2601\uFE0F'}
 READY = re.compile(r'bypass permissions on|shift\+tab to cycle|\? for shortcuts|accept edits on|plan mode on')
 TAIL = 6_000_000
+WAIT = 45 * 60  # seconds for all chats together to finish their task and write the handoff
 
 run = lambda *a, **k: subprocess.run(a, capture_output=True, text=True, **k)
 def die(text): sys.exit(f'convos: {text}')
@@ -92,7 +94,8 @@ def screen(pane):
     text = run('tmux', 'capture-pane', '-e', '-p', '-t', pane)
     if text.returncode: return 'gone'
     lines = text.stdout.rstrip().split('\n')
-    if not READY.search(re.sub(r'\x1b\[[0-9;]*m', '', '\n'.join(lines[-5:]))): return 'dialog'
+    # A chat with background agents lists them below the status line, up to about ten rows.
+    if not READY.search(re.sub(r'\x1b\[[0-9;]*m', '', '\n'.join(lines[-16:]))): return 'dialog'
     box = next((l for l in reversed(lines) if '\u276f' in l), '')
     typed = box.split('\u276f', 1)[-1]
     if re.search(r'\x1b\[(?:0;)?2m', typed) or not re.sub(r'\x1b\[[0-9;]*m|[\s\u00a0]', '', typed): return 'idle'
@@ -116,6 +119,12 @@ def chats():
                         'cwd': entry['cwd'], 'pane': pane, 'state': shown, 'stopped': name.startswith(STOP), 'named': entry.get('nameSource') == 'user',
                         'listens': bool(jobs), 'khala': '.'.join(old) if old else None, 'link': f'https://claude.ai/code/{bridge}' if bridge else None, **history(entry['sessionId'])})
     return out
+def signed_in(login):
+    """Ask Claude Code itself: the credentials file stays there after the login has ended."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE', 'ANTHROPIC'))}
+    if login == 'second': env['CLAUDE_CONFIG_DIR'] = str(LOGIN2)
+    try: return bool(json.loads(run('claude', 'auth', 'status', env=env, timeout=60).stdout).get('loggedIn'))
+    except (OSError, ValueError, subprocess.SubprocessError): return False
 def this_login(): return 'second' if os.environ.get('CLAUDE_CONFIG_DIR') and Path(os.environ['CLAUDE_CONFIG_DIR']).resolve() == LOGIN2.resolve() else 'default'
 
 # --- planning --------------------------------------------------------------------------------------------------------
@@ -124,10 +133,11 @@ def plan(args):
     to = args.to or ('default' if this_login() == 'second' else 'second')
     source_login = 'default' if to == 'second' else 'second'
     here = [c for c in every if c['login'] == source_login]
-    if args.all: names = sorted({c['name'] for c in here if c['named'] and not c['stopped']})
+    pinned = {bare(n).lower() for n in config().get('pinned', [])}
+    if args.all: names = sorted({c['name'] for c in here if c['named'] and not c['stopped'] and (not pinned or c['name'].lower() in pinned)})
     elif args.self: names = [c['name'] for c in here if c['session'] == me] or die('this chat is not on the login to leave')
     else: names = [bare(n) for n in args.names] or die('name a chat, or use --all or --self')
-    steps = []
+    steps, ready = [], signed_in(to)
     for name in names:
         mine = [c for c in here if c['name'].lower() == name.lower()]
         mine = [c for c in mine if not c['stopped']] or mine
@@ -139,14 +149,15 @@ def plan(args):
         if len(other) > 1: stop.append(f'{len(other)} chats have this name on the {to} login')
         target = other[0] if other else None
         own = source['session'] == me
-        if not own and source['state'] != 'idle': stop.append(f"the chat here is not free: {source['state']}")
+        if not own and source['state'] == 'busy': note.append('the chat here is working: it is asked to finish first')
+        elif not own and source['state'] != 'idle': stop.append(f"the chat here is not free: {source['state']}")
         if target:
             if target['state'] != 'idle': stop.append(f"the chat on the {to} login is not free: {target['state']}")
             if (target['last_prompt_at'] or '') > (source['last_prompt_at'] or ''):
                 note.append(f"the {to} login's chat has a later prompt ({target['last_prompt_at'][:16]}: {target['last_prompt'][:70]!r}); its transcript stays, and the new chat is told about it")
         if source['listens'] and source.get('khala') and tuple(map(int, source['khala'].split('.'))) < (0, 4, 23):
             note.append(f"this chat still runs Khala {source['khala']}: its channels may ask for a new invite once after the switch")
-        if not (PROFILES[to] / '.credentials.json').exists() and sys.platform != 'darwin': stop.append(f'the {to} login is not signed in')
+        if not ready: stop.append(f'the {to} login is not signed in')
         steps.append({'name': source['name'], 'to': to, 'self': own, 'source': source, 'target': target, 'stop': stop, 'note': note,
                       'artifacts': settings(name).get('artifacts', [])})
     return steps
@@ -181,6 +192,24 @@ def say(pane, text, seconds=120, queue=False):
     time.sleep(1.5); run('tmux', 'send-keys', '-t', pane, 'Enter'); time.sleep(2)
     if screen(pane) == 'draft': run('tmux', 'send-keys', '-t', pane, 'Enter'); time.sleep(2)
     return screen(pane) != 'draft'
+def handoff_file(name): return LOG.parent / 'handoffs' / f"{re.sub(r'[^A-Za-z0-9]+', '-', bare(name)).strip('-')}-{time.strftime('%Y%m%dT%H%MZ', time.gmtime())}.md"
+def wind_down(steps):
+    """Before anything is copied: each chat finishes its task, writes a handoff and stops, all at the same time. Returns the names that did not."""
+    asked, late = [], []
+    for s in steps:
+        if s['self']: continue  # it wrote its own before it ran this
+        file, pane = handoff_file(s['name']), s['source']['pane']; file.parent.mkdir(parents=True, exist_ok=True)
+        text = (f"Another login takes over this chat ({s['to']} login). Finish only the task you are on, start nothing new, and push or commit what exists only here. "
+                f"Then write a handoff with the /handoff skill to {file}, end every agent, monitor, schedule and background job of this session, and stop all work. Reply only: handoff ready.")
+        if say(pane, text, 20, queue=True): asked.append((s, file))
+        else: late.append(s['name'])
+    end = time.time() + WAIT
+    for s, file in asked:
+        while time.time() < end and not file.exists(): time.sleep(5)
+        if file.exists() and wait_free(s['source']['pane'], max(60, end - time.time())): s['handoff'] = str(file)
+        else: late.append(s['name'])
+        print(f"{s['name']}: {'handoff ready' if s.get('handoff') else 'NO handoff'}", flush=True)
+    return late
 def pause(chat, to):
     """Quiet the old chat: no listeners, no goal, stop sign in its name. It stays open."""
     pane, done = chat['pane'], []
@@ -196,7 +225,10 @@ def pause(chat, to):
     return done
 def opening(step, new):
     a, b = step['source'], step['target']
-    parts = [f"You are now the active copy of \"{label(step['name'])}\", on the {step['to']} login, with the whole conversation. The copy on the {a['login']} login is paused; an instruction to pause above was meant for it, not for you."]
+    parts = [f"You are now the active copy of \"{label(step['name'])}\", on the {step['to']} login, with the whole conversation. The copy on the {a['login']} login is paused; an instruction to pause or to hand over above was meant for it, not for you."]
+    last = (a['last_prompt_at'] or '?')[:16]
+    parts.append(f"Time has passed: it is now {time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime())}, and the last message typed here was at {last}Z. Others may have gone on working. Catch up before you do anything: "
+                 + (f"read the handoff {step['handoff']}, " if step.get('handoff') else '') + 'then check the real state (git, pull requests, running jobs, messages, the task list) and go on from there, not from what you remember.')
     if a['listens']: parts.append(f"Khala: this chat is the same Khala agent as before, because it runs in the same folder (Khala 0.4.23 or newer). Call its status tool; if it isn't connected, call join with no link, then start the watch as a background Monitor for session {new}. Only ask for an invite if that fails twice.")
     parts.append('Restart the other monitors, schedules and background jobs this conversation relies on; those of the old process are not here. Check before you repeat anything that may have finished.')
     if b: parts.append(f"An older chat of this name on this login ended here; its transcript is {transcript(b['session'])}" + (f", last prompt {b['last_prompt_at'][:16]}: look at its end once for anything missing here." if (b['last_prompt_at'] or '') > (a['last_prompt_at'] or '') else '.'))
@@ -241,6 +273,7 @@ def trust(cwd, login):
     project['hasTrustDialogAccepted'] = True
     temp = file.with_suffix('.switch-tmp'); temp.touch(0o600); temp.write_text(json.dumps(data, indent=2)); temp.replace(file)
 def switch(step, args):
+    step['source'].update(history(step['source']['session']))  # the goal may have changed while it finished
     a, b, to, new = step['source'], step['target'], step['to'], str(uuid.uuid4())
     launcher = SKILLS / 'new/scripts/new-chat.sh'
     trust(a['cwd'], to)
@@ -288,7 +321,11 @@ def main():
         return
     steps = plan(args)
     if args.command == 'plan': print(json.dumps(steps, indent=1)) if args.json else show(steps); sys.exit(any(s['stop'] for s in steps))
+    if args.all and not args.force and any(s['stop'] for s in steps): show(steps); die('nothing was switched: solve the STOP lines first, or name the chats that may go')
     bad = False
+    late = wind_down([s for s in steps if not s['stop'] or (args.force and 'source' in s)])
+    for s in steps:
+        if s['name'] in late and not args.force: s['stop'].append('it did not finish and write its handoff in time')
     # This chat last: it can only watch the others while it still runs.
     for step in sorted(steps, key=lambda s: s.get('self', False)):
         if step['stop'] and not (args.force and 'source' in step): show([step]); print('  skipped'); bad = True; continue
