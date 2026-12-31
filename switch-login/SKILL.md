@@ -92,6 +92,7 @@ Local, never in a repo (it holds private links). Per chat, by its bare name:
 - `files`: a canvas, or anything with several files or a database. A script can't do that safely: the new chat is told to do it as the
   script's last step, and follows "Artifacts with many files" in `artifact-sync`.
 - `hold`: skipped, and the reason shown.
+- `"note"` (top level, one line): added to the first message of every new chat, for something that holds for this switch only. Remove it afterwards.
 
 One artifact that both logins may edit (shared by the user) needs no copy at all; prefer that and leave it out here.
 

@@ -95,6 +95,11 @@ class Convos(unittest.TestCase):
         text = convos.opening(step, 'n1'); self.assertNotIn('\n', text)
         for part in ('ship it', 'Khala', 'n1'): self.assertIn(part, text)
 
+    def test_a_note_in_the_settings_reaches_every_new_chat(self):
+        convos.CONFIG.write_text(json.dumps({'note': 'Go on although this login is nearly full.'}))
+        step = plan([chat('default', 'a', '2')], 'NUC - GM')[0]
+        self.assertIn('Go on although this login is nearly full.', convos.opening({**step, 'target': None}, 'n1'))
+
     def test_a_chat_that_has_khala_but_was_not_listening_is_told_to_rejoin(self):
         step = {'name': 'PC', 'to': 'second', 'source': {**chat('default', 'a', '2'), 'khala': '0.4.32'}, 'target': None}
         self.assertIn('superseded', convos.opening(step, 'n1'))
