@@ -151,6 +151,9 @@ def plan(args):
         own = source['session'] == me
         if not own and source['state'] == 'busy': note.append('the chat here is working: it is asked to finish first')
         elif not own and source['state'] != 'idle': stop.append(f"the chat here is not free: {source['state']}")
+        if target and not target['pane']:  # it runs in a plain terminal: nothing can be typed there, so it is left alone
+            note.append(f"the {to} login's chat {target['session'][:8]} runs outside tmux and stays as it is: the user has to close that window; the new chat gets its own tmux session")
+            target = None
         if target:
             if target['state'] != 'idle': stop.append(f"the chat on the {to} login is not free: {target['state']}")
             if (target['last_prompt_at'] or '') > (source['last_prompt_at'] or ''):
