@@ -233,6 +233,7 @@ def opening(step, new):
     parts.append('Restart the other monitors, schedules and background jobs this conversation relies on; those of the old process are not here. Check before you repeat anything that may have finished.')
     if b: parts.append(f"An older chat of this name on this login ended here; its transcript is {transcript(b['session'])}" + (f", last prompt {b['last_prompt_at'][:16]}: look at its end once for anything missing here." if (b['last_prompt_at'] or '') > (a['last_prompt_at'] or '') else '.'))
     parts.append(f"The goal stays the same; go on with it: {a['goal'][:1500]}" if a['goal'] else 'There is no active goal.')
+    if config().get('note'): parts.append(config()['note'])
     parts.append('First reply with one short line that you are ready and what is running.')
     return ' '.join(parts)
 def start(pane, session, text, goal):
